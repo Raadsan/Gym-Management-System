@@ -47,6 +47,7 @@ export function EmployeeSalaryDialog({
   }, [open, employee]);
 
   if (!employee) return null;
+  const currentEmployee = employee;
 
   async function save() {
     const parsed = parseUsdInput(newSalary);
@@ -64,7 +65,7 @@ export function EmployeeSalaryDialog({
     }
     setSaving(true);
     try {
-      const updated = await employeeApi.updateSalary(employee.id, {
+      const updated = await employeeApi.updateSalary(currentEmployee.id, {
         salary: parsed.value,
         salaryEffectiveDate: effectiveDate,
       });

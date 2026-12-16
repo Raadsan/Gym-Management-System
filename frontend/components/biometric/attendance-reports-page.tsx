@@ -162,7 +162,7 @@ export function AttendanceReportsPage() {
         )}
         <Choice value={branchId} onChange={setBranchId} allLabel="All branches" options={branches.map((branch) => ({ value: branch.id, label: branch.branchName }))} />
         <Choice value={deviceId} onChange={setDeviceId} allLabel="All devices" options={devices.map((device) => ({ value: device.id, label: device.name }))} />
-        <Choice value={memberId} onChange={setMemberId} allLabel="All members" options={members} />
+        <Choice value={memberId} onChange={setMemberId} allLabel="All members" options={members.map((m) => ({ value: m.id, label: m.label }))} />
         <Choice value={decision} onChange={setDecision} allLabel="All decisions" options={[{ value: "ALLOWED", label: "ALLOWED" }, { value: "DENIED", label: "DENIED" }]} />
         <Choice value={reason} onChange={setReason} allLabel="All reasons" options={REASONS.map(([value, label]) => ({ value, label }))} />
       </div>

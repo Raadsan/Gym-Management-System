@@ -682,10 +682,8 @@ export function TrainersManagementPage() {
       >
         {shiftOnly && detail?.shifts?.length ? (
           <section className="mb-4 rounded-lg border bg-muted/30 p-4 text-sm">
-            <p className="text-xs font-semibold uppercase text-muted-foreground">Current shifts</p>
-            {detail.shifts.map((shift) => (
-              <ShiftPreview key={shift.id} shift={shift} />
-            ))}
+            <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Current shifts</p>
+            <ShiftPreviewCard shifts={detail.shifts} />
           </section>
         ) : null}
 
