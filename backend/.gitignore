@@ -1,0 +1,9 @@
+.env
+.env.staging
+.env.local
+.env.*.local
+node_modules/
+src/modules/biometric/attendance/smoke-staging/last-fixture-manifest.json
+
+# Phase3 env backups (may contain secrets)
+data/env-backups/

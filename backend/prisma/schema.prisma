@@ -1,0 +1,1303 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum MembershipStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+  SUSPENDED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  EVC
+  ZAAD
+  BANK
+  OTHER
+}
+
+enum DiscountType {
+  FIXED
+  PERCENTAGE
+}
+
+enum WeekDay {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum EmployeePosition {
+  RECEPTIONIST
+  CLEANER
+  SECURITY
+  ACCOUNTANT
+  MANAGER
+  OTHER
+}
+
+enum DeviceConnectionMode {
+  TCP
+  ADMS
+}
+
+enum DeviceConnectionStatus {
+  ONLINE
+  OFFLINE
+  UNKNOWN
+}
+
+enum AccessDecision {
+  ALLOWED
+  DENIED
+}
+
+enum AttendanceDenialReason {
+  MEMBER_NOT_FOUND
+  BIOMETRIC_NOT_REGISTERED
+  BIOMETRIC_INACTIVE
+  DEVICE_INACTIVE
+  MEMBERSHIP_NOT_FOUND
+  MEMBERSHIP_PENDING
+  MEMBERSHIP_SUSPENDED
+  MEMBERSHIP_CANCELLED
+  MEMBERSHIP_EXPIRED
+  MEMBERSHIP_NOT_STARTED
+  PAYMENT_INCOMPLETE
+  MEMBER_BRANCH_MISMATCH
+  /// MemberBiometric.authorizationStatus === DISABLED (distinct from RecordStatus / BIOMETRIC_INACTIVE)
+  AUTHORIZATION_DISABLED
+}
+
+enum StaffAuthorizationDenialReason {
+  USER_INACTIVE
+  ROLE_INACTIVE
+  PERMISSION_MISSING
+  BIOMETRIC_INACTIVE
+  DEVICE_INACTIVE
+  BIOMETRIC_NOT_REGISTERED
+}
+
+enum DeviceAuthorizationPersonType {
+  MEMBER
+  STAFF
+  TRAINER
+  UNKNOWN
+}
+
+enum DeviceAuthorizationOp {
+  NONE
+  ENABLE
+  DISABLE
+  READ
+}
+
+enum BiometricEnrollmentStatus {
+  ENROLLED
+  NOT_ENROLLED
+}
+
+enum BiometricAuthorizationStatus {
+  ENABLED
+  DISABLED
+}
+
+enum BiometricDeviceTemplateState {
+  ON_DEVICE
+  REMOVED
+  UNKNOWN
+}
+
+enum BiometricBackupStatus {
+  STORED
+  VERIFIED
+  DELETED_ON_DEVICE
+  RESTORED
+  INVALID
+}
+
+enum BiometricLifecycleJobType {
+  EXPIRE_DELETE
+  RENEW_RESTORE
+}
+
+enum BiometricLifecycleJobStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED_NO_BACKUP
+  PENDING_DEVICE_OFFLINE
+  SKIPPED_NOT_ELIGIBLE
+}
+
+enum BiometricLifecycleAuditOp {
+  BACKUP_VERIFY
+  DEVICE_DELETE
+  DEVICE_RESTORE
+  AUTH_DISABLE
+  AUTH_ENABLE
+  SKIP
+  PROBE
+}
+
+// ==========================================
+// 1. TRAINING TYPES
+// ==========================================
+
+model TrainingType {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  slug        String       @unique
+  description String?      @db.Text
+  status      RecordStatus @default(ACTIVE)
+
+  planPrices  MembershipPlanPrice[]
+  memberships Membership[]
+  trainers    Trainer[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("training_types")
+}
+
+// ==========================================
+// 2. SHIFTS
+// ==========================================
+
+model Shift {
+  id     String @id @default(cuid())
+  name   String
+  gender Gender
+
+  startTime String @db.VarChar(5)
+  endTime   String @db.VarChar(5)
+
+  description String?      @db.Text
+  status      RecordStatus @default(ACTIVE)
+
+  workingDays    ShiftDay[]
+  memberships    Membership[]
+  trainerShifts  TrainerShift[]
+  employeeShifts EmployeeShift[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([name, gender])
+  @@index([gender, status])
+  @@map("shifts")
+}
+
+// ==========================================
+// 3. SHIFT WORKING DAYS
+// ==========================================
+
+model ShiftDay {
+  id      String  @id @default(cuid())
+  shiftId String
+  day     WeekDay
+
+  shift Shift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@unique([shiftId, day])
+  @@map("shift_days")
+}
+
+// ==========================================
+// 4. MEMBERSHIP PLANS
+// ==========================================
+
+model MembershipPlan {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  description String? @db.Text
+
+  durationType String @default("MONTHLY") @db.VarChar(20)
+
+  status RecordStatus @default(ACTIVE)
+
+  prices      MembershipPlanPrice[]
+  memberships Membership[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("membership_plans")
+}
+
+// ==========================================
+// 5. MEMBERSHIP PLAN PRICES
+// ==========================================
+
+model MembershipPlanPrice {
+  id String @id @default(cuid())
+
+  planId         String
+  trainingTypeId String
+
+  monthlyPrice Decimal @db.Decimal(10, 2)
+
+  plan MembershipPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  trainingType TrainingType @relation(fields: [trainingTypeId], references: [id], onDelete: Restrict)
+
+  memberships  Membership[]
+  priceHistory MembershipPriceHistory[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([planId, trainingTypeId])
+  @@index([trainingTypeId])
+  @@map("membership_plan_prices")
+}
+
+// ==========================================
+// 6. MEMBERSHIP PRICE HISTORY
+// ==========================================
+
+model MembershipPriceHistory {
+  id          String @id @default(cuid())
+  planPriceId String
+
+  oldPrice Decimal @db.Decimal(10, 2)
+  newPrice Decimal @db.Decimal(10, 2)
+
+  reason    String?  @db.Text
+  changedBy String?
+  changedAt DateTime @default(now())
+
+  planPrice MembershipPlanPrice @relation(fields: [planPriceId], references: [id], onDelete: Restrict)
+
+  @@index([planPriceId, changedAt])
+  @@map("membership_price_history")
+}
+
+// ==========================================
+// 7. MEMBERS
+// ==========================================
+
+model Member {
+  id         String @id @default(cuid())
+  memberCode String @unique
+
+  fullName String
+  phone    String
+  email    String? @unique
+
+  gender   Gender
+  branchId String
+
+  dateOfBirth  DateTime?
+  address      String?   @db.Text
+  profilePhoto String?   @db.VarChar(500)
+
+  branch      Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  memberships Membership[]
+
+  // Biometric & Attendance
+  biometrics             MemberBiometric[]
+  deviceAttendanceLogs   DeviceAttendanceLog[]
+  attendances            MemberAttendance[]
+  biometricLifecycleJobs BiometricLifecycleJob[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([fullName])
+  @@index([phone])
+  @@index([gender])
+  @@index([branchId])
+  @@map("members")
+}
+
+// ==========================================
+// 8. MEMBERSHIPS
+// ==========================================
+
+model Membership {
+  id               String  @id @default(cuid())
+  membershipNumber String? @unique @db.VarChar(32)
+
+  memberId       String
+  planId         String
+  planPriceId    String
+  trainingTypeId String
+  shiftId        String
+
+  // Membership duration
+  durationMonths Int
+
+  // Price snapshot
+  monthlyPrice Decimal @db.Decimal(10, 2)
+  subtotal     Decimal @db.Decimal(10, 2)
+
+  // Discount
+  discountType   DiscountType?
+  discountValue  Decimal?      @db.Decimal(10, 2)
+  discountAmount Decimal       @default(0) @db.Decimal(10, 2)
+  discountReason String?       @db.Text
+
+  // Final amount
+  totalAmount Decimal @db.Decimal(10, 2)
+
+  // Membership dates
+  startDate   DateTime
+  expiryDate  DateTime
+  activatedAt DateTime?
+
+  status MembershipStatus @default(PENDING)
+
+  // Relations
+  member       Member              @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  plan         MembershipPlan      @relation(fields: [planId], references: [id], onDelete: Restrict)
+  planPrice    MembershipPlanPrice @relation(fields: [planPriceId], references: [id], onDelete: Restrict)
+  trainingType TrainingType        @relation(fields: [trainingTypeId], references: [id], onDelete: Restrict)
+  shift        Shift               @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  renewals MembershipRenewal[]
+  payments MembershipPayment[]
+
+  // Attendance
+  attendances MemberAttendance[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([memberId, status])
+  @@index([expiryDate, status])
+  @@index([shiftId])
+  @@index([planId])
+  @@index([trainingTypeId])
+  @@map("memberships")
+}
+
+// ==========================================
+// 9. MEMBERSHIP RENEWALS
+// ==========================================
+
+model MembershipRenewal {
+  id String @id @default(cuid())
+
+  membershipId  String
+  renewalNumber Int
+
+  // Renewal duration
+  durationMonths Int
+
+  // Price snapshot
+  monthlyPrice Decimal @db.Decimal(10, 2)
+  subtotal     Decimal @db.Decimal(10, 2)
+
+  // Discount snapshot
+  discountType   DiscountType?
+  discountValue  Decimal?      @db.Decimal(10, 2)
+  discountAmount Decimal       @default(0) @db.Decimal(10, 2)
+  discountReason String?       @db.Text
+
+  // Final amount
+  totalAmount Decimal @db.Decimal(10, 2)
+
+  startDate  DateTime
+  expiryDate DateTime
+
+  renewedAt DateTime @default(now())
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([membershipId, renewalNumber])
+  @@index([membershipId, renewedAt])
+  @@map("membership_renewals")
+}
+
+// ==========================================
+// 10. MEMBERSHIP PAYMENTS
+// ==========================================
+
+model MembershipPayment {
+  id           String @id @default(cuid())
+  membershipId String
+
+  amount          Decimal       @db.Decimal(10, 2)
+  paymentMethod   PaymentMethod
+  paymentDate     DateTime      @default(now())
+  referenceNumber String?       @db.VarChar(64)
+  notes           String?       @db.Text
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@index([membershipId, paymentDate])
+  @@map("membership_payments")
+}
+
+// ==========================================
+// 11. TRAINERS
+// ==========================================
+
+model Trainer {
+  id             String       @id @default(cuid())
+  trainerCode    String       @unique @db.VarChar(32)
+  fullName       String
+  phone          String       @db.VarChar(32)
+  gender         Gender
+  trainingTypeId String
+  branchId       String
+  salary         Decimal      @db.Decimal(10, 2)
+  status         RecordStatus @default(ACTIVE)
+
+  trainingType  TrainingType   @relation(fields: [trainingTypeId], references: [id], onDelete: Restrict)
+  branch        Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  trainerShifts TrainerShift[]
+  biometrics    TrainerBiometric[]
+  authorizationLogs TrainerAuthorizationLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([fullName])
+  @@index([phone])
+  @@index([gender, status])
+  @@index([trainingTypeId])
+  @@index([branchId])
+  @@map("trainers")
+}
+
+model TrainerShift {
+  id        String   @id @default(cuid())
+  trainerId String
+  shiftId   String
+  createdAt DateTime @default(now())
+
+  trainer Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  shift   Shift   @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@unique([trainerId, shiftId])
+  @@index([shiftId])
+  @@map("trainer_shifts")
+}
+
+// ==========================================
+// 12. EMPLOYEES
+// ==========================================
+
+model Employee {
+  id                  String           @id @default(cuid())
+  employeeCode        String           @unique @db.VarChar(32)
+  fullName            String
+  phone               String           @db.VarChar(32)
+  gender              Gender
+  address             String?          @db.Text
+  position            EmployeePosition
+  hireDate            DateTime         @db.Date
+  branchId            String
+  salary              Decimal          @db.Decimal(10, 2)
+  salaryEffectiveDate DateTime         @db.Date
+  status              RecordStatus     @default(ACTIVE)
+
+  branch         Branch                  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  employeeShifts EmployeeShift[]
+  salaryHistory  EmployeeSalaryHistory[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([fullName])
+  @@index([phone])
+  @@index([position])
+  @@index([gender, status])
+  @@index([branchId])
+  @@map("employees")
+}
+
+model EmployeeShift {
+  id         String   @id @default(cuid())
+  employeeId String
+  shiftId    String
+  createdAt  DateTime @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift    Shift    @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, shiftId])
+  @@index([shiftId])
+  @@map("employee_shifts")
+}
+
+model EmployeeSalaryHistory {
+  id             String   @id @default(cuid())
+  employeeId     String
+  previousSalary Decimal  @db.Decimal(10, 2)
+  newSalary      Decimal  @db.Decimal(10, 2)
+  effectiveDate  DateTime @db.Date
+  notes          String?  @db.Text
+  createdAt      DateTime @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, effectiveDate])
+  @@map("employee_salary_history")
+}
+
+// ==========================================
+// 13. ROLES
+// ==========================================
+
+model Role {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  description String?      @db.Text
+  status      RecordStatus @default(ACTIVE)
+
+  users           User[]
+  rolePermissions RolePermission[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@map("roles")
+}
+
+model User {
+  id       String       @id @default(cuid())
+  fullName String
+  email    String       @unique
+  password String       @db.VarChar(255)
+  roleId   String
+  status   RecordStatus @default(ACTIVE)
+
+  role                   Role                    @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  sessions               Session[]
+  accounts               Account[]
+  managedBranches        Branch[]
+  biometrics             UserBiometric[]
+  staffAuthorizationLogs StaffAuthorizationLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  emailVerified   Boolean @default(false)
+  image           String? @db.Text
+  username        String?
+  displayUsername String? @db.Text
+
+  @@unique([username])
+  @@index([roleId])
+  @@index([status])
+  @@map("users")
+}
+
+// ==========================================
+// 14. BRANCHES
+// ==========================================
+
+model Branch {
+  id          String       @id @default(cuid())
+  branchCode  String       @unique @db.VarChar(32)
+  branchName  String
+  phone       String       @db.VarChar(32)
+  email       String?      @db.VarChar(191)
+  address     String       @db.Text
+  city        String       @db.VarChar(100)
+  managerId   String?
+  openingDate DateTime     @db.Date
+  status      RecordStatus @default(ACTIVE)
+  description String?      @db.Text
+
+  manager   User?      @relation(fields: [managerId], references: [id], onDelete: SetNull)
+  members   Member[]
+  trainers  Trainer[]
+  employees Employee[]
+
+  // Biometric devices
+  biometricDevices BiometricDevice[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([branchName])
+  @@index([phone])
+  @@index([city])
+  @@index([status])
+  @@index([managerId])
+  @@map("branches")
+}
+
+// ==========================================
+// 15. MENUS
+// ==========================================
+
+model Menu {
+  id       String  @id @default(cuid())
+  title    String
+  url      String? @db.VarChar(255)
+  icon     String? @db.VarChar(100)
+  order    Int     @default(0)
+  parentId String?
+
+  parent          Menu?            @relation("MenuHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children        Menu[]           @relation("MenuHierarchy")
+  rolePermissions RolePermission[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([parentId])
+  @@index([order])
+  @@map("menus")
+}
+
+// ==========================================
+// 16. ROLE PERMISSIONS
+// ==========================================
+
+model RolePermission {
+  id        String  @id @default(cuid())
+  roleId    String
+  menuId    String
+  canView   Boolean @default(true)
+  canCreate Boolean @default(false)
+  canEdit   Boolean @default(false)
+  canDelete Boolean @default(false)
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  menu Menu @relation(fields: [menuId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([roleId, menuId])
+  @@index([roleId])
+  @@index([menuId])
+  @@map("role_permissions")
+}
+
+// ==========================================
+// 17. SESSIONS
+// ==========================================
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?  @db.Text
+  userAgent String?  @db.Text
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId(length: 191)])
+  @@map("session")
+}
+
+// ==========================================
+// 18. ACCOUNTS
+// ==========================================
+
+model Account {
+  id                    String    @id
+  accountId             String    @db.Text
+  providerId            String    @db.Text
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?   @db.Text
+  refreshToken          String?   @db.Text
+  idToken               String?   @db.Text
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?   @db.Text
+  password              String?   @db.Text
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId(length: 191)])
+  @@map("account")
+}
+
+// ==========================================
+// 19. VERIFICATION
+// ==========================================
+
+model Verification {
+  id         String   @id
+  identifier String   @db.Text
+  value      String   @db.Text
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier(length: 191)])
+  @@map("verification")
+}
+
+// ==========================================
+// 20. BIOMETRIC DEVICES
+// ==========================================
+
+model BiometricDevice {
+  id           String @id @default(cuid())
+  name         String
+  serialNumber String @unique @db.VarChar(100)
+  deviceModel  String @default("ZKTeco") @db.VarChar(100)
+
+  branchId String
+
+  connectionMode DeviceConnectionMode @default(TCP)
+  ipAddress      String?              @db.VarChar(45)
+  port           Int                  @default(4370)
+
+  status           RecordStatus           @default(ACTIVE)
+  connectionStatus DeviceConnectionStatus @default(UNKNOWN)
+
+  lastSeenAt           DateTime?
+  lastSyncAt           DateTime?
+  lastSyncStatus       String?   @db.VarChar(20)
+  lastSyncError        String?   @db.Text
+  lastSyncRetrieved    Int       @default(0)
+  lastSyncProcessed    Int       @default(0)
+  lastSyncDuplicates   Int       @default(0)
+  lastSyncAllowed      Int       @default(0)
+  lastSyncDenied       Int       @default(0)
+  lastSuccessfulSyncAt DateTime?
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  biometrics               MemberBiometric[]
+  userBiometrics           UserBiometric[]
+  trainerBiometrics        TrainerBiometric[]
+  attendanceLogs           DeviceAttendanceLog[]
+  attendances              MemberAttendance[]
+  staffAuthorizationLogs   StaffAuthorizationLog[]
+  trainerAuthorizationLogs TrainerAuthorizationLog[]
+  authorizationAuditLogs   DeviceAuthorizationAudit[]
+  templateBackups          MemberBiometricTemplateBackup[]
+  userTemplateBackups      UserBiometricTemplateBackup[]
+  trainerTemplateBackups   TrainerBiometricTemplateBackup[]
+  biometricLifecycleJobs   BiometricLifecycleJob[]
+  biometricLifecycleAudits BiometricLifecycleAudit[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([branchId])
+  @@index([status, connectionStatus])
+  @@map("biometric_devices")
+}
+
+// ==========================================
+// 21. MEMBER BIOMETRICS
+// ==========================================
+
+model MemberBiometric {
+  id String @id @default(cuid())
+
+  memberId String
+  deviceId String
+
+  deviceUserId String @db.VarChar(100)
+
+  enrolledAt          DateTime                     @default(now())
+  status              RecordStatus                 @default(ACTIVE)
+  enrollmentStatus    BiometricEnrollmentStatus    @default(ENROLLED)
+  authorizationStatus BiometricAuthorizationStatus @default(ENABLED)
+
+  /// Last verified lifecycle backup for expire-delete / renew-restore.
+  activeBackupId String? @unique
+
+  /// Whether a fingerprint template is believed present on the physical device.
+  /// Only updated after confirmed device probe/delete/restore — never used as an auth hold.
+  deviceTemplateState BiometricDeviceTemplateState @default(UNKNOWN)
+
+  /// Durable auth hold: membership sync must keep authorization DISABLED until
+  /// a verified restore clears this flag. Independent of deviceTemplateState.
+  restoreRequiredUntilVerified Boolean @default(false)
+
+  member       Member                       @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  device       BiometricDevice              @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  activeBackup MemberBiometricTemplateBackup? @relation("MemberBiometricActiveBackup", fields: [activeBackupId], references: [id], onDelete: SetNull)
+
+  attendanceLogs DeviceAttendanceLog[]
+  backups        MemberBiometricTemplateBackup[] @relation("MemberBiometricBackups")
+  lifecycleJobs  BiometricLifecycleJob[]
+  lifecycleAudits BiometricLifecycleAudit[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([deviceId, deviceUserId])
+  @@unique([memberId, deviceId])
+  @@index([memberId])
+  @@index([deviceTemplateState])
+  @@index([restoreRequiredUntilVerified])
+  @@map("member_biometrics")
+}
+
+// ==========================================
+// 21b. MEMBER BIOMETRIC TEMPLATE BACKUPS
+// ==========================================
+// Encrypted fingerprint backups for membership lifecycle (expire-delete / renew-restore).
+// Never stores plaintext templates. Staff UserBiometric is never referenced.
+
+model MemberBiometricTemplateBackup {
+  id String @id @default(cuid())
+
+  memberBiometricId String
+  deviceId          String
+  deviceUserId      String @db.VarChar(100)
+
+  /// Snapshot of device serial at backup time (identity check on restore).
+  deviceSerialNumber String @db.VarChar(100)
+
+  fingerIndexes Json
+  /// Encrypted finger payloads: [{ fingerIndex, flag, length, ciphertextB64, ivB64, tagB64, plaintextSha256 }]
+  encryptedFingers Json
+  envelopeChecksum String @db.VarChar(64)
+  keyVersion       String @default("v1") @db.VarChar(32)
+  templateFormat   String @default("GetUserTmpExStr") @db.VarChar(64)
+
+  status BiometricBackupStatus @default(STORED)
+
+  verifiedAt DateTime?
+  deletedAt  DateTime?
+  restoredAt DateTime?
+
+  memberBiometric MemberBiometric  @relation("MemberBiometricBackups", fields: [memberBiometricId], references: [id], onDelete: Restrict)
+  device          BiometricDevice  @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  activeFor       MemberBiometric? @relation("MemberBiometricActiveBackup")
+
+  lifecycleJobs BiometricLifecycleJob[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([memberBiometricId, status])
+  @@index([deviceId, deviceUserId])
+  @@map("member_biometric_template_backups")
+}
+
+// ==========================================
+// 21c. BIOMETRIC LIFECYCLE JOBS
+// ==========================================
+
+model BiometricLifecycleJob {
+  id String @id @default(cuid())
+
+  type   BiometricLifecycleJobType
+  status BiometricLifecycleJobStatus @default(PENDING)
+
+  memberId          String
+  memberBiometricId String
+  backupId          String?
+  deviceId          String
+
+  /// Dedupes midnight/renewal double-fires: e.g. expire:memberBioId:2026-12-13
+  idempotencyKey String @unique @db.VarChar(191)
+
+  attempts    Int     @default(0)
+  maxAttempts Int     @default(8)
+  lastError   String? @db.Text
+
+  /// Dry-run / APPLY=false results and step traces (no plaintext templates).
+  resultJson Json?
+
+  nextAttemptAt DateTime?
+  lockedAt      DateTime?
+  completedAt   DateTime?
+
+  member          Member                        @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  memberBiometric MemberBiometric               @relation(fields: [memberBiometricId], references: [id], onDelete: Restrict)
+  backup          MemberBiometricTemplateBackup? @relation(fields: [backupId], references: [id], onDelete: SetNull)
+  device          BiometricDevice               @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  audits          BiometricLifecycleAudit[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@index([type, status])
+  @@index([memberId, createdAt])
+  @@map("biometric_lifecycle_jobs")
+}
+
+// ==========================================
+// 21d. BIOMETRIC LIFECYCLE AUDIT
+// ==========================================
+
+model BiometricLifecycleAudit {
+  id String @id @default(cuid())
+
+  jobId             String?
+  memberBiometricId String?
+  deviceId          String
+  deviceUserId      String  @db.VarChar(100)
+  backupId          String? @db.VarChar(191)
+
+  operation BiometricLifecycleAuditOp
+  success   Boolean                   @default(false)
+  applied   Boolean                   @default(false)
+  dryRun    Boolean                   @default(true)
+  detail    String?                   @db.Text
+  errorMessage String?                @db.Text
+
+  job             BiometricLifecycleJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  memberBiometric MemberBiometric?       @relation(fields: [memberBiometricId], references: [id], onDelete: SetNull)
+  device          BiometricDevice        @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@index([deviceId, createdAt])
+  @@index([deviceUserId, createdAt])
+  @@index([jobId])
+  @@index([success, createdAt])
+  @@map("biometric_lifecycle_audits")
+}
+
+// ==========================================
+// 22. DEVICE ATTENDANCE LOGS
+// ==========================================
+
+model DeviceAttendanceLog {
+  id String @id @default(cuid())
+
+  deviceId          String
+  memberId          String?
+  memberBiometricId String?
+
+  deviceLogId  String? @db.VarChar(100)
+  deviceUserId String  @db.VarChar(100)
+  eventKey     String? @unique @db.VarChar(64)
+
+  scannedAt DateTime
+
+  decision          AccessDecision
+  attendanceCreated Boolean        @default(false)
+
+  denialReason AttendanceDenialReason?
+
+  rawPayload          String?   @db.LongText
+  reprocessedAt       DateTime?
+  reprocessedByUserId String?   @db.VarChar(191)
+
+  device BiometricDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  member Member?         @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  memberBiometric MemberBiometric? @relation(fields: [memberBiometricId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@unique([deviceId, deviceLogId])
+  @@index([memberId, scannedAt])
+  @@index([deviceId, scannedAt])
+  @@index([decision, scannedAt])
+  @@index([denialReason])
+  @@map("device_attendance_logs")
+}
+
+// ==========================================
+// 23. MEMBER ATTENDANCE
+// ==========================================
+
+model MemberAttendance {
+  id String @id @default(cuid())
+
+  memberId     String
+  membershipId String
+  deviceId     String
+
+  attendanceDate DateTime @db.Date
+  firstScanAt    DateTime
+
+  member     Member          @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  membership Membership      @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  device     BiometricDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([memberId, attendanceDate])
+  @@index([attendanceDate])
+  @@index([membershipId])
+  @@index([deviceId, attendanceDate])
+  @@map("member_attendances")
+}
+
+// ==========================================
+// 24. USER BIOMETRICS (SYSTEM USERS / STAFF)
+// ==========================================
+// Cross-table uniqueness of deviceUserId with MemberBiometric is enforced in
+// application code during Phase B enrollment/allocation (not a DB constraint).
+
+model UserBiometric {
+  id String @id @default(cuid())
+
+  userId   String
+  deviceId String
+
+  deviceUserId String @db.VarChar(100)
+
+  status RecordStatus @default(ACTIVE)
+
+  enrollmentStatus    BiometricEnrollmentStatus    @default(ENROLLED)
+  authorizationStatus BiometricAuthorizationStatus @default(ENABLED)
+
+  activeBackupId String? @unique
+
+  deviceTemplateState BiometricDeviceTemplateState @default(UNKNOWN)
+
+  /// Hold until restore verification after user INACTIVE delete.
+  restoreRequiredUntilVerified Boolean @default(false)
+
+  user         User                          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  device       BiometricDevice               @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  activeBackup UserBiometricTemplateBackup?  @relation("UserBiometricActiveBackup", fields: [activeBackupId], references: [id], onDelete: SetNull)
+
+  backups UserBiometricTemplateBackup[] @relation("UserBiometricBackups")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([deviceId, deviceUserId])
+  @@unique([userId, deviceId])
+  @@index([userId])
+  @@index([deviceId])
+  @@index([status])
+  @@index([deviceTemplateState])
+  @@index([restoreRequiredUntilVerified])
+  @@map("user_biometrics")
+}
+
+model UserBiometricTemplateBackup {
+  id String @id @default(cuid())
+
+  userBiometricId String
+  deviceId        String
+  deviceUserId    String @db.VarChar(100)
+
+  deviceSerialNumber String @db.VarChar(100)
+
+  fingerIndexes    Json
+  encryptedFingers Json
+  envelopeChecksum String @db.VarChar(64)
+  keyVersion       String @default("v1") @db.VarChar(32)
+  templateFormat   String @default("GetUserTmpExStr") @db.VarChar(64)
+
+  status BiometricBackupStatus @default(STORED)
+
+  verifiedAt DateTime?
+  deletedAt  DateTime?
+  restoredAt DateTime?
+
+  userBiometric UserBiometric    @relation("UserBiometricBackups", fields: [userBiometricId], references: [id], onDelete: Restrict)
+  device        BiometricDevice  @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  activeFor     UserBiometric?   @relation("UserBiometricActiveBackup")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userBiometricId, status])
+  @@index([deviceId, deviceUserId])
+  @@map("user_biometric_template_backups")
+}
+
+// ==========================================
+// 25. STAFF AUTHORIZATION LOGS
+// ==========================================
+// Records staff fingerprint authorization events. Does not identify the visitor
+// and does not create MemberAttendance rows.
+
+model StaffAuthorizationLog {
+  id String @id @default(cuid())
+
+  userId       String
+  deviceId     String
+  deviceUserId String @db.VarChar(100)
+
+  status AccessDecision
+  reason StaffAuthorizationDenialReason?
+
+  /// Same SHA-256 identity as DeviceAttendanceLog.eventKey for sync dedupe.
+  eventKey String? @unique @db.VarChar(64)
+
+  scannedAt DateTime
+  createdAt DateTime @default(now())
+
+  user   User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  device BiometricDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+
+  @@index([userId, scannedAt])
+  @@index([deviceId, scannedAt])
+  @@index([status, scannedAt])
+  @@index([scannedAt])
+  @@map("staff_authorization_logs")
+}
+
+// ==========================================
+// 26. DEVICE AUTHORIZATION AUDIT
+// ==========================================
+// Tracks authorization-by-presence enable/disable sync. Never stores templates.
+
+model DeviceAuthorizationAudit {
+  id String @id @default(cuid())
+
+  deviceId     String
+  deviceUserId String @db.VarChar(100)
+
+  personType DeviceAuthorizationPersonType
+  personId   String?                       @db.VarChar(191)
+
+  previousAuthorized    Boolean?
+  newAuthorized         Boolean
+  previousDeviceEnabled Boolean?
+  newDeviceEnabled      Boolean?
+
+  reason          String?               @db.VarChar(80)
+  deviceOperation DeviceAuthorizationOp @default(NONE)
+  success         Boolean               @default(true)
+  applied         Boolean               @default(false)
+  errorMessage    String?               @db.Text
+
+  createdAt DateTime @default(now())
+
+  device BiometricDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+
+  @@index([deviceId, createdAt])
+  @@index([deviceUserId, createdAt])
+  @@index([personType, personId])
+  @@index([success, createdAt])
+  @@map("device_authorization_audits")
+}
+
+// ==========================================
+// 27. TRAINER BIOMETRICS
+// ==========================================
+// Trainer fingerprints: enroll when ACTIVE; delete-on-INACTIVE; restore-on-ACTIVE.
+// Separate from MemberBiometric lifecycle jobs and staff UserBiometric soft-disable.
+
+model TrainerBiometric {
+  id String @id @default(cuid())
+
+  trainerId String
+  deviceId  String
+
+  deviceUserId String @db.VarChar(100)
+
+  enrolledAt          DateTime                     @default(now())
+  status              RecordStatus                 @default(ACTIVE)
+  enrollmentStatus    BiometricEnrollmentStatus    @default(ENROLLED)
+  authorizationStatus BiometricAuthorizationStatus @default(ENABLED)
+
+  activeBackupId String? @unique
+
+  deviceTemplateState BiometricDeviceTemplateState @default(UNKNOWN)
+
+  /// Hold until restore verification after INACTIVE delete.
+  restoreRequiredUntilVerified Boolean @default(false)
+
+  trainer      Trainer                        @relation(fields: [trainerId], references: [id], onDelete: Restrict)
+  device       BiometricDevice                @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  activeBackup TrainerBiometricTemplateBackup? @relation("TrainerBiometricActiveBackup", fields: [activeBackupId], references: [id], onDelete: SetNull)
+
+  backups           TrainerBiometricTemplateBackup[] @relation("TrainerBiometricBackups")
+  authorizationLogs TrainerAuthorizationLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([deviceId, deviceUserId])
+  @@unique([trainerId, deviceId])
+  @@index([trainerId])
+  @@index([deviceTemplateState])
+  @@index([restoreRequiredUntilVerified])
+  @@map("trainer_biometrics")
+}
+
+model TrainerBiometricTemplateBackup {
+  id String @id @default(cuid())
+
+  trainerBiometricId String
+  deviceId           String
+  deviceUserId       String @db.VarChar(100)
+
+  deviceSerialNumber String @db.VarChar(100)
+
+  fingerIndexes    Json
+  encryptedFingers Json
+  envelopeChecksum String @db.VarChar(64)
+  keyVersion       String @default("v1") @db.VarChar(32)
+  templateFormat   String @default("GetUserTmpExStr") @db.VarChar(64)
+
+  status BiometricBackupStatus @default(STORED)
+
+  verifiedAt DateTime?
+  deletedAt  DateTime?
+  restoredAt DateTime?
+
+  trainerBiometric TrainerBiometric  @relation("TrainerBiometricBackups", fields: [trainerBiometricId], references: [id], onDelete: Restrict)
+  device           BiometricDevice   @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  activeFor        TrainerBiometric? @relation("TrainerBiometricActiveBackup")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([trainerBiometricId, status])
+  @@index([deviceId, deviceUserId])
+  @@map("trainer_biometric_template_backups")
+}
+
+model TrainerAuthorizationLog {
+  id String @id @default(cuid())
+
+  trainerId         String
+  deviceId          String
+  trainerBiometricId String?
+  deviceUserId      String @db.VarChar(100)
+
+  status AccessDecision
+  reason StaffAuthorizationDenialReason?
+
+  eventKey String? @unique @db.VarChar(64)
+
+  scannedAt DateTime
+  createdAt DateTime @default(now())
+
+  trainer          Trainer           @relation(fields: [trainerId], references: [id], onDelete: Restrict)
+  device           BiometricDevice   @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  trainerBiometric TrainerBiometric? @relation(fields: [trainerBiometricId], references: [id], onDelete: SetNull)
+
+  @@index([trainerId, scannedAt])
+  @@index([deviceId, scannedAt])
+  @@index([status, scannedAt])
+  @@index([scannedAt])
+  @@map("trainer_authorization_logs")
+}

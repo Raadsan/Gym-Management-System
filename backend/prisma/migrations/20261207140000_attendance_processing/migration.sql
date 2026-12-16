@@ -1,0 +1,26 @@
+ALTER TABLE `biometric_devices`
+  ADD COLUMN `lastSyncAt` DATETIME(3) NULL,
+  ADD COLUMN `lastSyncStatus` VARCHAR(20) NULL,
+  ADD COLUMN `lastSyncError` TEXT NULL,
+  ADD COLUMN `lastSyncRetrieved` INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN `lastSyncProcessed` INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN `lastSyncDuplicates` INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE `device_attendance_logs`
+  MODIFY `denialReason` ENUM(
+    'MEMBER_NOT_FOUND',
+    'BIOMETRIC_NOT_REGISTERED',
+    'BIOMETRIC_INACTIVE',
+    'DEVICE_INACTIVE',
+    'MEMBERSHIP_NOT_FOUND',
+    'MEMBERSHIP_PENDING',
+    'MEMBERSHIP_SUSPENDED',
+    'MEMBERSHIP_CANCELLED',
+    'MEMBERSHIP_EXPIRED',
+    'MEMBERSHIP_NOT_STARTED',
+    'PAYMENT_INCOMPLETE'
+  ) NULL,
+  ADD COLUMN `eventKey` VARCHAR(64) NULL,
+  ADD COLUMN `reprocessedAt` DATETIME(3) NULL,
+  ADD COLUMN `reprocessedByUserId` VARCHAR(191) NULL,
+  ADD UNIQUE INDEX `device_attendance_logs_eventKey_key` (`eventKey`);

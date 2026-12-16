@@ -1,0 +1,42 @@
+CREATE TABLE IF NOT EXISTS `employees` (
+  `id` VARCHAR(191) NOT NULL,
+  `employeeCode` VARCHAR(32) NOT NULL,
+  `fullName` VARCHAR(191) NOT NULL,
+  `phone` VARCHAR(32) NOT NULL,
+  `gender` ENUM('MALE', 'FEMALE') NOT NULL,
+  `dateOfBirth` DATETIME(3) NULL,
+  `address` TEXT NULL,
+  `profilePhoto` VARCHAR(500) NULL,
+  `position` ENUM('RECEPTIONIST', 'CLEANER', 'SECURITY', 'ACCOUNTANT', 'MANAGER', 'OTHER') NOT NULL,
+  `hireDate` DATE NOT NULL,
+  `shiftId` VARCHAR(191) NOT NULL,
+  `workStartTime` VARCHAR(5) NOT NULL,
+  `workEndTime` VARCHAR(5) NOT NULL,
+  `salary` DECIMAL(10, 2) NOT NULL,
+  `salaryEffectiveDate` DATE NOT NULL,
+  `salaryNotes` TEXT NULL,
+  `status` ENUM('ACTIVE', 'INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `employees_employeeCode_key` (`employeeCode`),
+  INDEX `employees_fullName_idx` (`fullName`),
+  INDEX `employees_phone_idx` (`phone`),
+  INDEX `employees_position_idx` (`position`),
+  INDEX `employees_gender_status_idx` (`gender`, `status`),
+  INDEX `employees_shiftId_idx` (`shiftId`),
+  CONSTRAINT `employees_shiftId_fkey` FOREIGN KEY (`shiftId`) REFERENCES `shifts`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `employee_salary_history` (
+  `id` VARCHAR(191) NOT NULL,
+  `employeeId` VARCHAR(191) NOT NULL,
+  `previousSalary` DECIMAL(10, 2) NOT NULL,
+  `newSalary` DECIMAL(10, 2) NOT NULL,
+  `effectiveDate` DATE NOT NULL,
+  `notes` TEXT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  INDEX `employee_salary_history_employeeId_effectiveDate_idx` (`employeeId`, `effectiveDate`),
+  CONSTRAINT `employee_salary_history_employeeId_fkey` FOREIGN KEY (`employeeId`) REFERENCES `employees`(`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
