@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import { RequireAuth } from "@/components/auth/require-auth";
 import { AppSidebar } from "@/components/app-sidebar";
 import { DashboardTopbar } from "@/components/dashboard/dashboard-topbar";
@@ -18,11 +20,19 @@ export default function DashboardLayout({
         } as React.CSSProperties
       }
     >
-      <RequireAuth />
-      <AppSidebar />
+      <Suspense fallback={null}>
+        <RequireAuth />
+      </Suspense>
+      <Suspense fallback={null}>
+        <AppSidebar />
+      </Suspense>
       <SidebarInset className="min-w-0 bg-muted/40">
-        <DashboardTopbar />
-        <div className="flex min-w-0 w-full flex-1 flex-col">{children}</div>
+        <Suspense fallback={null}>
+          <DashboardTopbar />
+        </Suspense>
+        <div className="flex min-w-0 w-full flex-1 flex-col">
+          <Suspense fallback={null}>{children}</Suspense>
+        </div>
       </SidebarInset>
       <Toaster richColors position="top-right" />
     </SidebarProvider>
