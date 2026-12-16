@@ -12,14 +12,14 @@ if (!secret || secret.length < 32) {
   );
 }
 
-const trustedOrigins = (process.env.TRUSTED_ORIGINS || "http://localhost:3000")
+const trustedOrigins = (process.env.TRUSTED_ORIGINS || "http://localhost:3008")
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
 export const auth = betterAuth({
   appName: "Gym Management",
-  baseURL: process.env.BETTER_AUTH_URL || "http://localhost:5000",
+  baseURL: process.env.BETTER_AUTH_URL || "http://localhost:8008",
   basePath: "/api/auth",
   secret,
   trustedOrigins,

@@ -28,7 +28,7 @@ import admsRoutes from "./modules/biometric/adms/adms.routes.js";
 
 const app = express();
 
-const trustedOrigins = (process.env.TRUSTED_ORIGINS || "http://localhost:3000")
+const trustedOrigins = (process.env.TRUSTED_ORIGINS || "http://localhost:3008")
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);

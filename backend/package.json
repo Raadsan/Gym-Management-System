@@ -5,13 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "nodemon src/server.js",
+    "dev:all": "concurrently -n backend,frontend -c cyan,magenta \"npm run dev\" \"npm --prefix ../frontend run dev\"",
     "start": "node src/server.js",
+    "start:all": "concurrently -n backend,frontend -c cyan,magenta \"npm run start\" \"npm --prefix ../frontend run start\"",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "prisma:seed": "prisma db seed"
   },
   "devDependencies": {
+    "concurrently": "^9.2.5",
     "nodemon": "^3.1.14",
     "prisma": "^7.10.1"
   },

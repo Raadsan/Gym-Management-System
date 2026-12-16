@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   async rewrites() {
     // Prefer 127.0.0.1 on Windows to avoid flaky ::1 (IPv6) ECONNREFUSED during proxying.
-    const apiOrigin = process.env.API_PROXY_URL || "http://127.0.0.1:5000";
+    const apiOrigin = process.env.API_PROXY_URL || "http://127.0.0.1:8008";
     return [
       {
         source: "/api/auth/:path*",

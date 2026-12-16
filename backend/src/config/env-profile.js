@@ -81,7 +81,7 @@ export function loadEnvProfile() {
     delete process.env.ZK_DEVICE_SERIAL;
     process.env.TRUSTED_ORIGINS =
       process.env.TRUSTED_ORIGINS ||
-      "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001";
+      "http://localhost:3008,http://127.0.0.1:3008";
 
     // Never keep a production PoC key in staging process env.
     delete process.env.ZK_BIOMETRIC_POC_KEY;
@@ -167,7 +167,7 @@ export function getRuntimeDbIdentity() {
   return {
     profile: process.env.GYM_ENV_PROFILE || "default",
     databaseName,
-    port: Number(process.env.PORT) || 5000,
+    port: Number(process.env.PORT) || 8008,
     lifecycleEnabled: globalEnabled,
     lifecycleEnabledEffective,
     lifecycleApply: applyConfigured,

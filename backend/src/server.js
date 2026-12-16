@@ -25,7 +25,7 @@ import {
   stopBiometricLifecycleScheduler,
 } from "./modules/biometric/lifecycle/lifecycle.scheduler.js";
 
-const PORT = Number(process.env.PORT) || 5000;
+const PORT = Number(process.env.PORT) || 8008;
 
 function databaseLabel() {
   try {
