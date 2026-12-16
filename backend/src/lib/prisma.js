@@ -1,6 +1,15 @@
 import "../config/load-env.js";
-import { PrismaClient } from "@prisma/client";
+import * as PrismaNamespace from "@prisma/client";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
+
+// Prisma CJS/ESM interop (VPS Node can expose default-only without generate quirks).
+const PrismaClient =
+  PrismaNamespace.PrismaClient ?? PrismaNamespace.default?.PrismaClient;
+if (!PrismaClient) {
+  throw new Error(
+    "PrismaClient missing. Run: cd backend && npx prisma generate"
+  );
+}
 
 if (!process.env.DATABASE_URL) {
   throw new Error(
