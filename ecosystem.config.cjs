@@ -2,34 +2,32 @@ const path = require("node:path");
 
 const root = __dirname;
 const backend = path.join(root, "backend");
-const frontend = path.join(root, "frontend");
 
+/**
+ * One PM2 app named "gym" — starts API (:8008) + Web (:3008) via concurrently.
+ * Usage (from repo root or backend):
+ *   pm2 start ecosystem.config.cjs
+ *   pm2 restart gym
+ */
 module.exports = {
   apps: [
     {
-      name: "gym-api",
+      name: "gym",
       cwd: backend,
-      script: "src/server.js",
-      interpreter: "node",
+      script: "npm",
+      args: "run start",
+      interpreter: "none",
+      instances: 1,
+      autorestart: true,
+      max_restarts: 30,
+      min_uptime: "5s",
+      restart_delay: 3000,
       env: {
         NODE_ENV: "production",
-      },
-      max_restarts: 20,
-      restart_delay: 2000,
-    },
-    {
-      name: "gym-web",
-      cwd: frontend,
-      script: "node_modules/next/dist/bin/next",
-      args: "start -H 0.0.0.0 -p 3008",
-      interpreter: "node",
-      env: {
-        NODE_ENV: "production",
-        PORT: "3008",
+        PORT: "8008",
         API_PROXY_URL: "http://127.0.0.1:8008",
+        NEXT_PUBLIC_API_URL: "/api",
       },
-      max_restarts: 20,
-      restart_delay: 2000,
     },
   ],
 };

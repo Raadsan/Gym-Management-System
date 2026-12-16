@@ -117,12 +117,17 @@ async function start() {
     console.log(`Database connection successful (${databaseLabel()})`);
 
     httpServer = app.listen(PORT, "0.0.0.0", () => {
-      console.log(`Server running on http://localhost:${PORT}`);
-      startAttendanceSync();
-      startAttendanceRealtime();
-      startDeviceAuthorizationSync();
-      startMembershipExpirySync();
-      startBiometricLifecycleScheduler();
+      console.log(`Server running on http://0.0.0.0:${PORT}`);
+      // Device/LAN jobs must never prevent the HTTP API from staying up (VPS has no K40).
+      try {
+        startAttendanceSync();
+        startAttendanceRealtime();
+        startDeviceAuthorizationSync();
+        startMembershipExpirySync();
+        startBiometricLifecycleScheduler();
+      } catch (error) {
+        console.warn("Background biometric schedulers failed to start:", error?.message || error);
+      }
     });
   } catch (error) {
     console.error("----------------------------------------");

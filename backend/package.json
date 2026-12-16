@@ -6,18 +6,18 @@
   "scripts": {
     "dev": "concurrently -n backend,frontend -c cyan,magenta \"npm run dev:server\" \"npm --prefix ../frontend run dev\"",
     "dev:server": "nodemon src/server.js",
-    "start": "concurrently -n backend,frontend -c cyan,magenta \"npm run start:server\" \"npm --prefix ../frontend run start\"",
+    "start": "concurrently -n api,web -c cyan,magenta \"npm run start:server\" \"npm --prefix ../frontend run start\"",
     "start:server": "node src/server.js",
     "prod": "npm run start",
     "pm2:start": "pm2 start ../ecosystem.config.cjs",
-    "pm2:restart": "pm2 restart gym-api gym-web",
+    "pm2:reload": "pm2 delete gym gym-api gym-web 2>/dev/null || true; pm2 start ../ecosystem.config.cjs && pm2 save",
+    "pm2:restart": "pm2 restart gym",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "prisma:seed": "prisma db seed"
   },
   "devDependencies": {
-    "concurrently": "^9.2.5",
     "nodemon": "^3.1.14",
     "prisma": "^7.10.1"
   },
@@ -31,6 +31,7 @@
     "@prisma/client": "^7.10.1",
     "bcrypt": "^6.0.0",
     "better-auth": "^1.7.29",
+    "concurrently": "^9.2.5",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
