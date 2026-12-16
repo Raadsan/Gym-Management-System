@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-export const dynamic = "force-dynamic";
+export const instant = false;
 
 const API_ORIGIN = (
   process.env.API_PROXY_URL ||
