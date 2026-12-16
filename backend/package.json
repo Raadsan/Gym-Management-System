@@ -9,6 +9,8 @@
     "start": "concurrently -n backend,frontend -c cyan,magenta \"npm run start:server\" \"npm --prefix ../frontend run start\"",
     "start:server": "node src/server.js",
     "prod": "npm run start",
+    "pm2:start": "pm2 start ../ecosystem.config.cjs",
+    "pm2:restart": "pm2 restart gym-api gym-web",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
