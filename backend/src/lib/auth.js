@@ -17,9 +17,18 @@ const trustedOrigins = (process.env.TRUSTED_ORIGINS || "http://localhost:3008")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+// Public app URL where the browser calls /api/auth (Next proxy → backend).
+const authBaseURL = (
+  process.env.BETTER_AUTH_URL ||
+  "http://localhost:3008"
+).replace(/\/$/, "");
+// Secure cookies only work over HTTPS. HTTP VPS + PM2 NODE_ENV=production
+// must not force Secure or the browser drops the session cookie.
+const useSecureCookies = authBaseURL.startsWith("https://");
+
 export const auth = betterAuth({
   appName: "Gym Management",
-  baseURL: process.env.BETTER_AUTH_URL || "http://localhost:8008",
+  baseURL: authBaseURL,
   basePath: "/api/auth",
   secret,
   trustedOrigins,
@@ -82,11 +91,12 @@ export const auth = betterAuth({
     database: {
       joins: true,
     },
-    useSecureCookies: process.env.NODE_ENV === "production",
+    useSecureCookies,
+    trustedProxyHeaders: true,
     defaultCookieAttributes: {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: useSecureCookies,
     },
   },
   plugins: [username()],

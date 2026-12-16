@@ -7,10 +7,7 @@ const nextConfig: NextConfig = {
     // Prefer 127.0.0.1 on Windows to avoid flaky ::1 (IPv6) ECONNREFUSED during proxying.
     const apiOrigin = process.env.API_PROXY_URL || "http://127.0.0.1:8008";
     return [
-      {
-        source: "/api/auth/:path*",
-        destination: `${apiOrigin}/api/auth/:path*`,
-      },
+      // /api/auth is handled by app/api/auth/[...all] (forwards Host for Better Auth).
       {
         source: "/api/biometric/:path*",
         destination: `${apiOrigin}/api/biometric/:path*`,
