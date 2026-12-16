@@ -116,7 +116,7 @@ async function start() {
     console.log("----------------------------------------");
     console.log(`Database connection successful (${databaseLabel()})`);
 
-    httpServer = app.listen(PORT, () => {
+    httpServer = app.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on http://localhost:${PORT}`);
       startAttendanceSync();
       startAttendanceRealtime();

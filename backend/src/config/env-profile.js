@@ -119,7 +119,7 @@ export function loadEnvProfile() {
     return { profile: "staging", databaseName, envFile: stagingPath };
   }
 
-  // Default / production-like: load .env only (dotenv does not override existing vars).
+  // Default / production: single backend/.env
   const envPath = path.join(backendRoot, ".env");
   dotenv.config({ path: envPath });
   process.env.GYM_ENV_PROFILE = process.env.GYM_ENV_PROFILE || "default";
