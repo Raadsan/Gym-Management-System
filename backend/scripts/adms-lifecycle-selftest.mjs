@@ -10,6 +10,7 @@ import {
   buildUpdateUserCommand,
   formatAdmsCommandLine,
   nextAdmsCmdId,
+  parseAdmsDeviceCmdPayload,
 } from "../src/modules/biometric/adms/adms.commands.js";
 import { assertLifecycleHardwareTargetAllowed } from "../src/modules/biometric/lifecycle/lifecycle.hardware-allowlist.js";
 
@@ -31,6 +32,12 @@ assert.match(
   buildEnrollFpCommand({ pin: "7", fingerIndex: 0 }),
   /^ENROLL_FP PIN=7\tFID=0\tRETRY=3\tOVERWRITE=1$/
 );
+const parsed = parseAdmsDeviceCmdPayload(
+  {},
+  "ID=12345678901234&Return=0&CMD=ENROLL_FP"
+);
+assert.equal(parsed.cmdId, "12345678901234");
+assert.equal(parsed.returnCode, "0");
 console.log("ok", line);
 
 section("allowlist ADMS skips IP");

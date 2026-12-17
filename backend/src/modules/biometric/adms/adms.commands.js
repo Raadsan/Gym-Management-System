@@ -10,9 +10,55 @@ const waiters = new Map();
 
 let cmdSeq = 0;
 
+/** ZK docs: CmdID length should not exceed 16. */
 export function nextAdmsCmdId() {
-  cmdSeq = (cmdSeq + 1) % 1_000_000;
-  return `${Date.now() % 1_000_000_000}${String(cmdSeq).padStart(6, "0")}`;
+  cmdSeq = (cmdSeq + 1) % 10000;
+  // 10-digit time slice + 4-digit seq = 14 chars
+  return `${String(Date.now() % 10_000_000_000).padStart(10, "0")}${String(cmdSeq).padStart(4, "0")}`;
+}
+
+/**
+ * Parse device /iclock/devicecmd reply from query and/or body.
+ * Body is often: ID=123&Return=0&CMD=ENROLL_FP
+ */
+export function parseAdmsDeviceCmdPayload(query = {}, body = "") {
+  const q = query && typeof query === "object" ? query : {};
+  let cmdId = q.CmdID ?? q.ID ?? q.id ?? q.CmdId ?? null;
+  let returnCode = q.Return ?? q.return ?? q.RETURN ?? null;
+
+  const raw =
+    typeof body === "string"
+      ? body
+      : Buffer.isBuffer(body)
+        ? body.toString("utf8")
+        : body == null
+          ? ""
+          : String(body);
+  if (raw.trim()) {
+    const params = new URLSearchParams(
+      raw.includes("=") && !raw.trim().startsWith("{")
+        ? raw.trim().replace(/^\?/, "")
+        : ""
+    );
+    if (!cmdId) cmdId = params.get("ID") || params.get("CmdID") || params.get("id");
+    if (returnCode == null || returnCode === "") {
+      returnCode = params.get("Return") || params.get("return");
+    }
+    // Also accept "ID=1&Return=0" split manually if URLSearchParams missed
+    if (!cmdId) {
+      const idMatch = raw.match(/(?:^|[&?])ID=([^&\s]+)/i);
+      if (idMatch) cmdId = idMatch[1];
+    }
+    if (returnCode == null || returnCode === "") {
+      const retMatch = raw.match(/(?:^|[&?])Return=([^&\s]+)/i);
+      if (retMatch) returnCode = retMatch[1];
+    }
+  }
+
+  return {
+    cmdId: cmdId != null ? String(cmdId).trim() : "",
+    returnCode: returnCode != null ? String(returnCode).trim() : "",
+  };
 }
 
 export function nextAdmsBatchId() {

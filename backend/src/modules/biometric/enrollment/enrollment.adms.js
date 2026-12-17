@@ -33,11 +33,20 @@ function throwIfCancelled(cancelPath) {
  * Wait for one ADMS cmd ACK, checking cancel file between short polls.
  */
 async function waitCmdWithCancel(cmdId, timeoutMs, cancelPath) {
+  const { prisma } = await import("../../../lib/prisma.js");
   const deadline = Date.now() + Math.max(5_000, timeoutMs);
   let lastError = null;
   while (Date.now() < deadline) {
     throwIfCancelled(cancelPath);
-    const slice = Math.min(5_000, Math.max(1_000, deadline - Date.now()));
+    // Succeed if ACK already landed (body parse race / late callback).
+    const row = await prisma.admsDeviceCommand.findUnique({
+      where: { cmdId: String(cmdId) },
+    });
+    if (row?.status === "ACKED") return;
+    if (row?.status === "FAILED") {
+      throw httpError(row.errorMessage || "ADMS command failed on device", 502);
+    }
+    const slice = Math.min(8_000, Math.max(1_000, deadline - Date.now()));
     try {
       await waitForAdmsCommand(cmdId, slice);
       return;
@@ -48,9 +57,13 @@ async function waitCmdWithCancel(cmdId, timeoutMs, cancelPath) {
       }
     }
   }
+  const finalRow = await prisma.admsDeviceCommand.findUnique({
+    where: { cmdId: String(cmdId) },
+  });
+  if (finalRow?.status === "ACKED") return;
   throw httpError(
     lastError?.message ||
-      "ADMS enrollment timed out. Ensure the member placed their finger on the device.",
+      "ADMS enrollment timed out. If the finger was saved on the device, link the member PIN in Member Biometric or retry enroll.",
     504
   );
 }

@@ -1,6 +1,7 @@
 import {
   acknowledgeAdmsCommand,
   dequeueNextAdmsCommand,
+  parseAdmsDeviceCmdPayload,
 } from "./adms.commands.js";
 import {
   assertAdmsDeviceAcceptable,
@@ -161,26 +162,39 @@ export async function getRequest(req, res) {
 
 /**
  * POST /iclock/devicecmd — command result callback
+ * Device often posts body: ID=<cmdId>&Return=0&CMD=ENROLL_FP (not only query).
  */
 export async function postDeviceCmd(req, res) {
   const sn = readSerial(req);
-  const cmdId = req.query.CmdID ?? req.query.ID ?? null;
-  const returnCode = req.query.Return ?? req.query.return ?? null;
+  const body =
+    typeof req.body === "string"
+      ? req.body
+      : Buffer.isBuffer(req.body)
+        ? req.body.toString("utf8")
+        : req.body == null
+          ? ""
+          : String(req.body);
+  const parsed = parseAdmsDeviceCmdPayload(req.query, body);
   logAdms("devicecmd", {
-    method: "POST",
+    method: req.method,
     path: req.path,
     sn: sn || null,
-    query: { CmdID: cmdId, Return: returnCode },
+    query: {
+      CmdID: req.query.CmdID ?? req.query.ID ?? null,
+      Return: req.query.Return ?? null,
+    },
+    bodyPreview: body.slice(0, 200),
+    parsed,
   });
 
   const result = await acknowledgeAdmsCommand({
-    cmdId,
-    returnCode,
+    cmdId: parsed.cmdId,
+    returnCode: parsed.returnCode,
     sn: sn || null,
   });
   logAdms("devicecmd_acked", {
     sn: sn || null,
-    cmdId: result.cmdId || cmdId,
+    cmdId: result.cmdId || parsed.cmdId || null,
     ok: result.ok,
     code: result.code || null,
   });
