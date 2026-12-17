@@ -73,7 +73,12 @@ With `connectionMode=ADMS` and `ZK_ADMS_ENROLL_ENABLED=true` (default), **VPS en
 
 Requirements: K40 cloud URL → VPS `:8008`, device online (`getrequest` in logs).
 
-Note: verified COM template backup is skipped on ADMS enroll. Expire/restore safety is best after a later PC COM backup, or ADMS lifecycle delete/restore commands.
+After ADMS enroll, the device should upload `FP … TMP=…` via **OPERLOG** (`OPERLOGStamp=0`). The server stores a **verified backup** so:
+
+- **Expire** → ADMS delete user/templates on device  
+- **Renew** → **restore same finger** from backup (no new finger scan)
+
+If an older enroll has no backup yet: `node scripts/adms-pull-templates.mjs` then wait for OPERLOG.
 
 ### Optional: COM enroll via gym PC proxy
 

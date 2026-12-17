@@ -3,6 +3,7 @@ import {
   dequeueNextAdmsCommand,
   parseAdmsDeviceCmdPayload,
 } from "./adms.commands.js";
+import { processOperlogFpUpload } from "./adms.operlog-fp.js";
 import {
   assertAdmsDeviceAcceptable,
   buildCdataOptionsReply,
@@ -111,7 +112,17 @@ export async function postCdata(req, res) {
     return sendText(res, 200, ackBody);
   }
 
-  // OPERLOG / photos / unknown tables: acknowledge without mutating Gym data
+  if (table === "OPERLOG") {
+    const { summary, ackBody } = await processOperlogFpUpload(device, body);
+    logAdms("operlog_fp_processed", {
+      sn,
+      deviceId: device.id,
+      ...summary,
+    });
+    // Always ACK so device does not retransmit forever (even if no FP lines).
+    return sendText(res, 200, ackBody || "OK");
+  }
+
   logAdms("cdata_post_ignored_table", {
     sn,
     deviceId: device.id,

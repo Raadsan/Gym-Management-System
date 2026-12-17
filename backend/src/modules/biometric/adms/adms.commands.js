@@ -87,6 +87,15 @@ export function buildDeleteUserCommand({ pin }) {
   return `DATA DELETE USERINFO PIN=${String(pin)}`;
 }
 
+/** Ask device to resync users/FP to server via OPERLOG (pull templates). */
+export function buildCheckCommand() {
+  return "CHECK";
+}
+
+export function buildQueryFingerCommand({ pin, fingerIndex = 0 }) {
+  return `DATA QUERY FINGERTMP PIN=${String(pin)}\tFingerID=${Number(fingerIndex)}`;
+}
+
 /**
  * Remote fingerprint enroll on device (PUSH 12.6.1).
  * Wire: C:id:ENROLL_FP PIN=..\tFID=..\tRETRY=..\tOVERWRITE=..

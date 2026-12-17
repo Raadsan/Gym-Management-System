@@ -40,13 +40,14 @@ export function buildCdataOptionsReply(sn) {
   return [
     `GET OPTION FROM: ${serial}`,
     "ATTLOGStamp=None",
-    "OPERLOGStamp=9999",
+    // 0 = upload OPERLOG including FP templates after enroll (needed for renew restore).
+    "OPERLOGStamp=0",
     "ATTPHOTOStamp=None",
     "ErrorDelay=30",
     "Delay=10",
     "TransTimes=00:00;14:05",
     "TransInterval=1",
-    "TransFlag=TransData AttLog OpLog EnrollUser EnrollFP AttPhoto",
+    "TransFlag=TransData AttLog OpLog EnrollUser EnrollFP ChgFP AttPhoto",
     "Realtime=1",
     "Encrypt=None",
     "ServerVer=2.2.14",
