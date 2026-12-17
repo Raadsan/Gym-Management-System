@@ -65,51 +65,72 @@ async function deactivateOneMapping(mapping, env) {
       orderBy: { createdAt: "desc" },
     }));
 
-  if (!backup || backup.status === "INVALID") {
-    await prisma.userBiometric.update({
-      where: { id: mapping.id },
-      data: {
-        status: "INACTIVE",
-        authorizationStatus: "DISABLED",
-        restoreRequiredUntilVerified: true,
-      },
-    });
-    return {
-      mappingId: mapping.id,
-      ok: false,
-      reason: "NO_VERIFIED_BACKUP",
-      skippedDevice: true,
-    };
-  }
-
   const device = mapping.device;
-  const ip = String(device.ipAddress || "").trim();
-  const port = Number(device.port || 4370);
-  const serial = String(device.serialNumber || "").trim();
   const pin = String(mapping.deviceUserId || "").trim();
+  const name =
+    mapping.user?.fullName ||
+    mapping.user?.username ||
+    "Staff";
 
-  const del = await withExclusiveDeviceOwnership(
-    async () =>
-      runEnrollmentWorker(
-        {
-          action: "delete-user",
-          ip,
-          port,
-          userId: pin,
-          confirmDelete: true,
-          expectedIp: ip,
-          expectedSerial: serial,
-          timeoutSeconds: 90,
-        },
-        () => {}
-      ),
-    {
-      serial,
-      withSdkDevice,
-      timeoutMs: 180_000,
-      useCrossProcessLock: true,
-    }
+  const { shouldUseAdmsPersonDevice, admsDisablePersonFingerprint } =
+    await import("../adms/adms.person-device.js");
+  const { isSdkWorkerAvailable } = await import(
+    "../enrollment/enrollment.runtime.js"
   );
+  const useAdms =
+    shouldUseAdmsPersonDevice(device, env) || !isSdkWorkerAvailable();
+
+  let del;
+  if (useAdms) {
+    del = await admsDisablePersonFingerprint({
+      device,
+      pin,
+      name,
+      env,
+    });
+  } else {
+    if (!backup || backup.status === "INVALID") {
+      await prisma.userBiometric.update({
+        where: { id: mapping.id },
+        data: {
+          status: "INACTIVE",
+          authorizationStatus: "DISABLED",
+          restoreRequiredUntilVerified: true,
+        },
+      });
+      return {
+        mappingId: mapping.id,
+        ok: false,
+        reason: "NO_VERIFIED_BACKUP",
+        skippedDevice: true,
+      };
+    }
+    const ip = String(device.ipAddress || "").trim();
+    const port = Number(device.port || 4370);
+    const serial = String(device.serialNumber || "").trim();
+    del = await withExclusiveDeviceOwnership(
+      async () =>
+        runEnrollmentWorker(
+          {
+            action: "delete-user",
+            ip,
+            port,
+            userId: pin,
+            confirmDelete: true,
+            expectedIp: ip,
+            expectedSerial: serial,
+            timeoutSeconds: 90,
+          },
+          () => {}
+        ),
+      {
+        serial,
+        withSdkDevice,
+        timeoutMs: 180_000,
+        useCrossProcessLock: true,
+      }
+    );
+  }
 
   if (!del?.ok) {
     await prisma.userBiometric.update({
@@ -126,7 +147,7 @@ async function deactivateOneMapping(mapping, env) {
     };
   }
 
-  await prisma.$transaction([
+  const updates = [
     prisma.userBiometric.update({
       where: { id: mapping.id },
       data: {
@@ -136,14 +157,19 @@ async function deactivateOneMapping(mapping, env) {
         restoreRequiredUntilVerified: true,
       },
     }),
-    prisma.userBiometricTemplateBackup.update({
-      where: { id: backup.id },
-      data: {
-        status: "DELETED_ON_DEVICE",
-        deletedAt: new Date(),
-      },
-    }),
-  ]);
+  ];
+  if (backup?.id) {
+    updates.push(
+      prisma.userBiometricTemplateBackup.update({
+        where: { id: backup.id },
+        data: {
+          status: "DELETED_ON_DEVICE",
+          deletedAt: new Date(),
+        },
+      })
+    );
+  }
+  await prisma.$transaction(updates);
 
   return { mappingId: mapping.id, ok: true, reason: null, removed: true };
 }
@@ -192,42 +218,65 @@ async function reactivateOneMapping(mapping, env) {
   }
 
   const device = mapping.device;
-  const ip = String(device.ipAddress || "").trim();
-  const port = Number(device.port || 4370);
-  const serial = String(device.serialNumber || "").trim();
   const pin = String(mapping.deviceUserId || "").trim();
   const name =
     mapping.user?.fullName?.replace(/[\r\n\t]/g, " ").trim().slice(0, 24) ||
     mapping.user?.username ||
     "Staff";
 
-  const restore = await withExclusiveDeviceOwnership(
-    async () =>
-      runEnrollmentWorker(
-        {
-          action: "restore-templates",
-          ip,
-          port,
-          userId: pin,
-          name,
-          fingers: fingers.map((f) => ({
-            fingerIndex: Number(f.fingerIndex),
-            flag: f.flag ?? 1,
-            template: f.template,
-          })),
-          expectedIp: ip,
-          expectedSerial: serial,
-          timeoutSeconds: 120,
-        },
-        () => {}
-      ),
-    {
-      serial,
-      withSdkDevice,
-      timeoutMs: 180_000,
-      useCrossProcessLock: true,
-    }
+  const { shouldUseAdmsPersonDevice, admsRestorePersonFingerprint } =
+    await import("../adms/adms.person-device.js");
+  const { isSdkWorkerAvailable } = await import(
+    "../enrollment/enrollment.runtime.js"
   );
+  const useAdms =
+    shouldUseAdmsPersonDevice(device, env) || !isSdkWorkerAvailable();
+
+  let restore;
+  if (useAdms) {
+    restore = await admsRestorePersonFingerprint({
+      device,
+      pin,
+      name,
+      fingers: fingers.map((f) => ({
+        fingerIndex: Number(f.fingerIndex),
+        flag: f.flag ?? 1,
+        template: f.template,
+      })),
+      env,
+    });
+  } else {
+    const ip = String(device.ipAddress || "").trim();
+    const port = Number(device.port || 4370);
+    const serial = String(device.serialNumber || "").trim();
+    restore = await withExclusiveDeviceOwnership(
+      async () =>
+        runEnrollmentWorker(
+          {
+            action: "restore-templates",
+            ip,
+            port,
+            userId: pin,
+            name,
+            fingers: fingers.map((f) => ({
+              fingerIndex: Number(f.fingerIndex),
+              flag: f.flag ?? 1,
+              template: f.template,
+            })),
+            expectedIp: ip,
+            expectedSerial: serial,
+            timeoutSeconds: 120,
+          },
+          () => {}
+        ),
+      {
+        serial,
+        withSdkDevice,
+        timeoutMs: 180_000,
+        useCrossProcessLock: true,
+      }
+    );
+  }
 
   for (const f of fingers) f.template = null;
 

@@ -2,6 +2,8 @@
  * OPERLOG fingerprint template upload (after ENROLL_FP / device sync).
  * Line format: FP PIN=x\tFID=y\tSize=n\tValid=1\tTMP=base64
  * Also accepts space-separated fields.
+ *
+ * Links templates to member, trainer, or staff (user) biometric mappings by PIN.
  */
 import { prisma } from "../../../lib/prisma.js";
 import { checksumTemplate } from "../biometric-poc/biometric-poc.crypto.js";
@@ -45,7 +47,135 @@ export function parseOperlogFpRecords(body) {
 }
 
 /**
- * Persist OPERLOG FP templates as verified lifecycle backups (enables renew restore).
+ * Resolve which biometric mapping owns this device PIN.
+ * @returns {Promise<{ kind: 'member'|'trainer'|'staff', mapping: object }|null>}
+ */
+async function resolveMappingByPin(deviceId, pin) {
+  const member = await prisma.memberBiometric.findFirst({
+    where: {
+      deviceId,
+      deviceUserId: pin,
+      enrollmentStatus: { not: "NOT_ENROLLED" },
+    },
+    include: { member: { select: { memberCode: true } } },
+  });
+  if (member) return { kind: "member", mapping: member };
+
+  const trainer = await prisma.trainerBiometric.findFirst({
+    where: {
+      deviceId,
+      deviceUserId: pin,
+      enrollmentStatus: { not: "NOT_ENROLLED" },
+    },
+    include: { trainer: { select: { trainerCode: true, fullName: true } } },
+  });
+  if (trainer) return { kind: "trainer", mapping: trainer };
+
+  const staff = await prisma.userBiometric.findFirst({
+    where: {
+      deviceId,
+      deviceUserId: pin,
+      enrollmentStatus: { not: "NOT_ENROLLED" },
+    },
+    include: { user: { select: { username: true, fullName: true } } },
+  });
+  if (staff) return { kind: "staff", mapping: staff };
+
+  return null;
+}
+
+async function persistPersonBackup({
+  kind,
+  mapping,
+  device,
+  pin,
+  plainFingers,
+  built,
+  env,
+}) {
+  const keyVersion = resolveLifecycleKeyVersion(env);
+  const common = {
+    deviceId: device.id,
+    deviceUserId: pin,
+    deviceSerialNumber: String(device.serialNumber || ""),
+    fingerIndexes: built.fingerIndexes,
+    encryptedFingers: built.encryptedFingers,
+    envelopeChecksum: built.envelopeChecksum,
+    keyVersion,
+    templateFormat: "ADMS_OPERLOG_FP",
+    status: "VERIFIED",
+    verifiedAt: new Date(),
+  };
+
+  if (kind === "member") {
+    const backupRow = { ...common, memberBiometricId: mapping.id };
+    assertLifecycleKeyVersion(backupRow, env);
+    const created = await prisma.memberBiometricTemplateBackup.create({
+      data: backupRow,
+    });
+    await activateProductionBackup(prisma, {
+      mappingId: mapping.id,
+      backupId: created.id,
+    });
+    ensureProductionAllowlistEntry(
+      {
+        deviceId: device.id,
+        ip: device.ipAddress || "0.0.0.0",
+        serial: device.serialNumber,
+        port: device.port || 4370,
+        memberId: mapping.memberId,
+        mappingId: mapping.id,
+        memberCode: mapping.member?.memberCode || mapping.memberCode,
+        pin,
+        fingerIndexes: built.fingerIndexes,
+      },
+      env
+    );
+    await writeLifecycleAudit(prisma, {
+      memberBiometricId: mapping.id,
+      deviceId: device.id,
+      deviceUserId: pin,
+      backupId: created.id,
+      operation: "BACKUP_VERIFY",
+      success: true,
+      applied: false,
+      dryRun: true,
+      detail: JSON.stringify({
+        source: "ADMS_OPERLOG_FP",
+        fingerIndexes: built.fingerIndexes,
+      }),
+    });
+    return created;
+  }
+
+  if (kind === "trainer") {
+    const backupRow = { ...common, trainerBiometricId: mapping.id };
+    assertLifecycleKeyVersion(backupRow, env);
+    const created = await prisma.trainerBiometricTemplateBackup.create({
+      data: backupRow,
+    });
+    await prisma.trainerBiometric.update({
+      where: { id: mapping.id },
+      data: { activeBackupId: created.id },
+    });
+    return created;
+  }
+
+  // staff
+  const backupRow = { ...common, userBiometricId: mapping.id };
+  assertLifecycleKeyVersion(backupRow, env);
+  const created = await prisma.userBiometricTemplateBackup.create({
+    data: backupRow,
+  });
+  await prisma.userBiometric.update({
+    where: { id: mapping.id },
+    data: { activeBackupId: created.id },
+  });
+  return created;
+}
+
+/**
+ * Persist OPERLOG FP templates as verified lifecycle backups (enables renew/active restore).
  * @param {object} device
  * @param {string} body
  */
@@ -84,18 +214,12 @@ export async function processOperlogFpUpload(device, body, env = process.env) {
 
   for (const [pin, fingers] of byPin) {
     try {
-      const mapping = await prisma.memberBiometric.findFirst({
-        where: {
-          deviceId: device.id,
-          deviceUserId: pin,
-          enrollmentStatus: { not: "NOT_ENROLLED" },
-        },
-        include: { member: { select: { memberCode: true } } },
-      });
-      if (!mapping) {
+      const resolved = await resolveMappingByPin(device.id, pin);
+      if (!resolved) {
         summary.skipped += fingers.length;
         continue;
       }
+      const { kind, mapping } = resolved;
       if (mapping.activeBackupId) {
         summary.skipped += fingers.length;
         continue;
@@ -124,57 +248,14 @@ export async function processOperlogFpUpload(device, body, env = process.env) {
         key
       );
 
-      const backupRow = {
-        memberBiometricId: mapping.id,
-        deviceId: device.id,
-        deviceUserId: pin,
-        deviceSerialNumber: String(device.serialNumber || ""),
-        fingerIndexes: built.fingerIndexes,
-        encryptedFingers: built.encryptedFingers,
-        envelopeChecksum: built.envelopeChecksum,
-        keyVersion: resolveLifecycleKeyVersion(env),
-        templateFormat: "ADMS_OPERLOG_FP",
-        status: "VERIFIED",
-        verifiedAt: new Date(),
-      };
-      assertLifecycleKeyVersion(backupRow, env);
-
-      const created = await prisma.memberBiometricTemplateBackup.create({
-        data: backupRow,
-      });
-      await activateProductionBackup(prisma, {
-        mappingId: mapping.id,
-        backupId: created.id,
-      });
-
-      ensureProductionAllowlistEntry(
-        {
-          deviceId: device.id,
-          ip: device.ipAddress || "0.0.0.0",
-          serial: device.serialNumber,
-          port: device.port || 4370,
-          memberId: mapping.memberId,
-          mappingId: mapping.id,
-          memberCode: mapping.member?.memberCode || mapping.memberCode,
-          pin,
-          fingerIndexes: built.fingerIndexes,
-        },
-        env
-      );
-
-      await writeLifecycleAudit(prisma, {
-        memberBiometricId: mapping.id,
-        deviceId: device.id,
-        deviceUserId: pin,
-        backupId: created.id,
-        operation: "BACKUP_VERIFY",
-        success: true,
-        applied: false,
-        dryRun: true,
-        detail: JSON.stringify({
-          source: "ADMS_OPERLOG_FP",
-          fingerIndexes: built.fingerIndexes,
-        }),
+      await persistPersonBackup({
+        kind,
+        mapping,
+        device,
+        pin,
+        plainFingers,
+        built,
+        env,
       });
 
       summary.backedUp += plainFingers.length;

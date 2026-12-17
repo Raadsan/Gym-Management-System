@@ -1,6 +1,7 @@
 /**
- * Ensure a verified FP template backup exists for an ADMS member mapping.
+ * Ensure a verified FP template backup exists for an ADMS mapping.
  * Asks the device to push templates (CHECK → OPERLOG FP), then polls DB.
+ * Supports member, trainer, and staff (user) biometric mappings.
  */
 import { prisma } from "../../../lib/prisma.js";
 import {
@@ -10,18 +11,66 @@ import {
 } from "./adms.commands.js";
 import { isVerifiedBackup, isRestorableBackup } from "../lifecycle/lifecycle.orchestration.js";
 
-async function loadLatestBackup(mappingId) {
+/**
+ * @param {'member'|'trainer'|'staff'} kind
+ * @param {string} mappingId
+ */
+async function loadLatestBackup(kind, mappingId) {
   if (!mappingId) return null;
-  const mapping = await prisma.memberBiometric.findUnique({
+
+  if (kind === "member") {
+    const mapping = await prisma.memberBiometric.findUnique({
+      where: { id: mappingId },
+      include: { activeBackup: true },
+    });
+    if (
+      isVerifiedBackup(mapping?.activeBackup) ||
+      isRestorableBackup(mapping?.activeBackup)
+    ) {
+      return mapping.activeBackup;
+    }
+    return prisma.memberBiometricTemplateBackup.findFirst({
+      where: {
+        memberBiometricId: mappingId,
+        status: { in: ["VERIFIED", "DELETED_ON_DEVICE", "RESTORED"] },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  if (kind === "trainer") {
+    const mapping = await prisma.trainerBiometric.findUnique({
+      where: { id: mappingId },
+      include: { activeBackup: true },
+    });
+    if (
+      isVerifiedBackup(mapping?.activeBackup) ||
+      isRestorableBackup(mapping?.activeBackup)
+    ) {
+      return mapping.activeBackup;
+    }
+    return prisma.trainerBiometricTemplateBackup.findFirst({
+      where: {
+        trainerBiometricId: mappingId,
+        status: { in: ["VERIFIED", "DELETED_ON_DEVICE", "RESTORED"] },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  const mapping = await prisma.userBiometric.findUnique({
     where: { id: mappingId },
     include: { activeBackup: true },
   });
-  if (isVerifiedBackup(mapping?.activeBackup) || isRestorableBackup(mapping?.activeBackup)) {
+  if (
+    isVerifiedBackup(mapping?.activeBackup) ||
+    isRestorableBackup(mapping?.activeBackup)
+  ) {
     return mapping.activeBackup;
   }
-  return prisma.memberBiometricTemplateBackup.findFirst({
+  return prisma.userBiometricTemplateBackup.findFirst({
     where: {
-      memberBiometricId: mappingId,
+      userBiometricId: mappingId,
       status: { in: ["VERIFIED", "DELETED_ON_DEVICE", "RESTORED"] },
     },
     orderBy: { createdAt: "desc" },
@@ -29,12 +78,13 @@ async function loadLatestBackup(mappingId) {
 }
 
 /**
- * @param {{ device: object, mapping: object, env?: NodeJS.ProcessEnv, timeoutMs?: number, forceCheck?: boolean }} opts
+ * @param {{ device: object, mapping: object, kind?: 'member'|'trainer'|'staff', env?: NodeJS.ProcessEnv, timeoutMs?: number, forceCheck?: boolean }} opts
  * @returns {Promise<{ ok: boolean, backup: object|null, code?: string, error?: string }>}
  */
 export async function ensureAdmsFpBackupForMapping({
   device,
   mapping,
+  kind = "member",
   env = process.env,
   timeoutMs = 90_000,
   forceCheck = false,
@@ -42,11 +92,16 @@ export async function ensureAdmsFpBackupForMapping({
   const mappingId = mapping?.id;
   const sn = String(device?.serialNumber || "").trim();
   if (!mappingId || !sn) {
-    return { ok: false, backup: null, code: "MISSING_TARGET", error: "mapping/device serial required" };
+    return {
+      ok: false,
+      backup: null,
+      code: "MISSING_TARGET",
+      error: "mapping/device serial required",
+    };
   }
 
   if (!forceCheck) {
-    const existing = await loadLatestBackup(mappingId);
+    const existing = await loadLatestBackup(kind, mappingId);
     if (isVerifiedBackup(existing) || isRestorableBackup(existing)) {
       return { ok: true, backup: existing, code: "ALREADY_PRESENT" };
     }
@@ -72,14 +127,17 @@ export async function ensureAdmsFpBackupForMapping({
 
   // Device ACK for CHECK is optional — OPERLOG may arrive slightly after.
   try {
-    await waitForAdmsCommand(cmd.cmdId, Math.min(30_000, Number(timeoutMs) || 90_000));
+    await waitForAdmsCommand(
+      cmd.cmdId,
+      Math.min(30_000, Number(timeoutMs) || 90_000)
+    );
   } catch {
     // continue polling for OPERLOG-backed row even if CHECK ACK times out
   }
 
   const deadline = Date.now() + Math.max(10_000, Number(timeoutMs) || 90_000);
   while (Date.now() < deadline) {
-    const backup = await loadLatestBackup(mappingId);
+    const backup = await loadLatestBackup(kind, mappingId);
     if (isVerifiedBackup(backup) || isRestorableBackup(backup)) {
       return { ok: true, backup, code: "PULLED" };
     }

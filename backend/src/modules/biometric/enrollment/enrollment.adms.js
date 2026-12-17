@@ -71,14 +71,19 @@ async function waitCmdWithCancel(cmdId, timeoutMs, cancelPath) {
 
 /**
  * @param {object} opts
+ * @param {object} [opts.member] member row (legacy) — uses fullName / memberCode
+ * @param {object} [opts.person] generic person { fullName, code } (trainer/staff/member)
+ * @param {'member'|'trainer'|'staff'|'none'} [opts.backupKind] OPERLOG backup pull target
  */
 export async function enrollFingerprintViaAdms({
   device,
   member,
+  person,
   deviceUserId,
   fingerIndex = 0,
   session,
   onProgress,
+  backupKind = "member",
   env = process.env,
 } = {}) {
   const sn = String(device?.serialNumber || "").trim();
@@ -93,18 +98,22 @@ export async function enrollFingerprintViaAdms({
   }
 
   const pin = String(deviceUserId);
+  const who = person || member || {};
   const name =
-    String(member?.fullName || "")
+    String(who.fullName || "")
       .replace(/[\r\n\t]/g, " ")
       .trim() ||
-    member?.memberCode ||
-    "MEM";
+    who.code ||
+    who.memberCode ||
+    who.trainerCode ||
+    who.username ||
+    "USER";
 
   if (typeof onProgress === "function") onProgress("waiting_for_finger");
   if (session) {
     session.state = "waiting_for_finger";
     session.message =
-      "Place the member's finger on the K40 scanner now (remote ADMS enroll).";
+      "Place the finger on the K40 scanner now (remote ADMS enroll).";
     session.deviceUserId = pin;
   }
 
@@ -134,34 +143,38 @@ export async function enrollFingerprintViaAdms({
     cancelPath
   );
 
-  // Pull OPERLOG FP into a verified backup so renew can restore without re-scan.
+  // Member: mapping usually already exists — pull OPERLOG backup now.
+  // Trainer/staff: mapping is saved after this returns; services pull backup then.
   let backupId = null;
-  try {
-    const mapping = await prisma.memberBiometric.findFirst({
-      where: {
-        deviceId: device.id,
-        deviceUserId: pin,
-        enrollmentStatus: { not: "NOT_ENROLLED" },
-      },
-    });
-    if (mapping) {
-      const { ensureAdmsFpBackupForMapping } = await import(
-        "../adms/adms.ensure-fp-backup.js"
-      );
-      const pulled = await ensureAdmsFpBackupForMapping({
-        device,
-        mapping,
-        env,
-        timeoutMs: 90_000,
-        forceCheck: true,
+  if (backupKind === "member") {
+    try {
+      const mapping = await prisma.memberBiometric.findFirst({
+        where: {
+          deviceId: device.id,
+          deviceUserId: pin,
+          enrollmentStatus: { not: "NOT_ENROLLED" },
+        },
       });
-      backupId = pulled.backup?.id || null;
+      if (mapping) {
+        const { ensureAdmsFpBackupForMapping } = await import(
+          "../adms/adms.ensure-fp-backup.js"
+        );
+        const pulled = await ensureAdmsFpBackupForMapping({
+          device,
+          mapping,
+          kind: "member",
+          env,
+          timeoutMs: 90_000,
+          forceCheck: true,
+        });
+        backupId = pulled.backup?.id || null;
+      }
+    } catch (error) {
+      console.warn(
+        "[adms-enroll] FP backup pull failed:",
+        error instanceof Error ? error.message : error
+      );
     }
-  } catch (error) {
-    console.warn(
-      "[adms-enroll] FP backup pull failed:",
-      error instanceof Error ? error.message : error
-    );
   }
 
   return {

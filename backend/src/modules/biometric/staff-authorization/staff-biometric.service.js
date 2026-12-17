@@ -11,8 +11,13 @@ import {
   releaseEnrollmentSession,
 } from "../enrollment/enrollment.lock.js";
 import {
+  enrollFingerprintViaAdms,
+  shouldUseAdmsEnrollment,
+} from "../enrollment/enrollment.adms.js";
+import {
   enrollTimeoutSeconds,
   httpError,
+  isSdkWorkerAvailable,
   runEnrollmentWorker,
   withSdkDevice,
   workerError,
@@ -323,7 +328,11 @@ async function loadEligibleStaff(userId, deviceId, access) {
   if (!device) throw httpError("Device not found", 404);
   assertBranch(access, device.branchId);
   if (device.status !== "ACTIVE") throw httpError("Inactive devices cannot be used for enrollment", 400);
-  if (!device.ipAddress || !device.port) {
+  if (device.connectionMode === "ADMS") {
+    if (!String(device.serialNumber || "").trim()) {
+      throw httpError("ADMS enrollment needs the device serial number", 400);
+    }
+  } else if (!device.ipAddress || !device.port) {
     throw httpError("Fingerprint enrollment needs a device LAN IP (COM)", 400);
   }
   if (device.connectionMode !== "TCP" && device.connectionMode !== "ADMS") {
@@ -351,44 +360,70 @@ async function executeEnrollment(session, access) {
     session.deviceId = device.id;
 
     const databaseIds = await loadDatabaseDeviceUserIds(device.id);
-    // When replacing an inactive mapping, free its previous ID for reallocation only if
-    // we will assign a new one — keep it blocked so we do not collide mid-flight.
-    const result = await withSdkDevice(async () => {
-      const listed = await runEnrollmentWorker(
-        { action: "list", ip: device.ipAddress, port: device.port, timeoutSeconds: 20 },
-        (progress) => applyProgress(session, progress),
-        null
-      );
-      if (!listed.ok) throw workerError(listed);
-      const deviceIds = String(listed.userIds ?? "")
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      const deviceUserId = allocateDeviceUserId(deviceIds, databaseIds);
+    const useAdms =
+      shouldUseAdmsEnrollment(device, process.env) || !isSdkWorkerAvailable();
+
+    let result;
+    if (useAdms) {
+      const freshDevice = await prisma.biometricDevice.findUnique({
+        where: { id: device.id },
+      });
+      const deviceUserId = allocateDeviceUserId([], databaseIds);
       if (!deviceUserId) throw httpError("No free device user ID is available", 409);
-
-      session.state = "waiting_for_finger";
-      session.message = "Please place your thumb on the ZKTeco fingerprint scanner.";
-      const staffName =
-        user.fullName.replace(/[\r\n\t]/g, " ").trim() ||
-        user.username ||
-        user.email ||
-        "Staff";
-
-      return runEnrollmentWorker(
-        {
-          action: "enroll",
-          ip: device.ipAddress,
-          port: device.port,
-          userId: deviceUserId,
-          name: staffName.slice(0, 24),
-          fingerIndex: 0,
-          timeoutSeconds: enrollTimeoutSeconds(),
+      result = await enrollFingerprintViaAdms({
+        device: freshDevice || device,
+        person: {
+          fullName: user.fullName,
+          code: user.username || user.email,
+          username: user.username,
         },
-        (progress) => applyProgress(session, progress),
-        session.cancelFile
-      );
-    });
+        deviceUserId,
+        fingerIndex: 0,
+        session,
+        onProgress: (progress) => applyProgress(session, progress),
+        backupKind: "staff",
+        env: process.env,
+      });
+    } else {
+      // When replacing an inactive mapping, free its previous ID for reallocation only if
+      // we will assign a new one — keep it blocked so we do not collide mid-flight.
+      result = await withSdkDevice(async () => {
+        const listed = await runEnrollmentWorker(
+          { action: "list", ip: device.ipAddress, port: device.port, timeoutSeconds: 20 },
+          (progress) => applyProgress(session, progress),
+          null
+        );
+        if (!listed.ok) throw workerError(listed);
+        const deviceIds = String(listed.userIds ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean);
+        const deviceUserId = allocateDeviceUserId(deviceIds, databaseIds);
+        if (!deviceUserId) throw httpError("No free device user ID is available", 409);
+
+        session.state = "waiting_for_finger";
+        session.message = "Please place your thumb on the ZKTeco fingerprint scanner.";
+        const staffName =
+          user.fullName.replace(/[\r\n\t]/g, " ").trim() ||
+          user.username ||
+          user.email ||
+          "Staff";
+
+        return runEnrollmentWorker(
+          {
+            action: "enroll",
+            ip: device.ipAddress,
+            port: device.port,
+            userId: deviceUserId,
+            name: staffName.slice(0, 24),
+            fingerIndex: 0,
+            timeoutSeconds: enrollTimeoutSeconds(),
+          },
+          (progress) => applyProgress(session, progress),
+          session.cancelFile
+        );
+      });
+    }
 
     if (!result.ok) throw workerError(result);
     if (!result.templateLength || result.templateLength <= 0) {
@@ -434,66 +469,107 @@ async function executeEnrollment(session, access) {
     }
 
     {
-      const { captureStaffVerifiedBackup } = await import("./staff-biometric.backup.js");
       let backupResult;
-      try {
-        backupResult = await captureStaffVerifiedBackup(
-          prisma,
-          saved.id,
-          process.env
-        );
-      } catch (backupError) {
-        backupResult = {
-          ok: false,
-          reason:
-            backupError instanceof Error
-              ? backupError.message
-              : "BACKUP_FAILED",
-          backupId: null,
-        };
-      }
+      const admsMode = useAdms || result.mode === "ADMS";
 
-      const rollbackEnroll = async () => {
+      if (admsMode) {
         try {
-          await withSdkDevice(async () =>
-            runEnrollmentWorker(
-              {
-                action: "delete-user",
-                ip: device.ipAddress,
-                port: device.port,
-                userId: deviceUserId,
-                confirmDelete: true,
-                timeoutSeconds: 30,
-              },
-              () => {},
-              null
-            )
+          const { ensureAdmsFpBackupForMapping } = await import(
+            "../adms/adms.ensure-fp-backup.js"
           );
-        } catch {
-          /* best effort */
+          const pulled = await ensureAdmsFpBackupForMapping({
+            device,
+            mapping: saved,
+            kind: "staff",
+            env: process.env,
+            timeoutMs: 90_000,
+            forceCheck: true,
+          });
+          backupResult = {
+            ok: Boolean(pulled.ok && pulled.backup?.id),
+            backupId: pulled.backup?.id || null,
+            reason: pulled.code || null,
+          };
+        } catch (backupError) {
+          backupResult = {
+            ok: false,
+            reason:
+              backupError instanceof Error
+                ? backupError.message
+                : "BACKUP_FAILED",
+            backupId: null,
+          };
         }
+        // ADMS enroll already succeeded on device; inactive delete uses ADMS wipe
+        // even without backup. Restore on Active needs OPERLOG backup — warn only.
+        if (!backupResult?.ok && !backupResult?.backupId) {
+          console.warn(
+            "[staff-biometric] ADMS enroll ok but OPERLOG backup pending:",
+            backupResult?.reason || "BACKUP_PULL_TIMEOUT"
+          );
+        }
+      } else {
+        const { captureStaffVerifiedBackup } = await import(
+          "./staff-biometric.backup.js"
+        );
         try {
-          await prisma.userBiometric.delete({ where: { id: saved.id } });
-        } catch {
-          /* best effort */
+          backupResult = await captureStaffVerifiedBackup(
+            prisma,
+            saved.id,
+            process.env
+          );
+        } catch (backupError) {
+          backupResult = {
+            ok: false,
+            reason:
+              backupError instanceof Error
+                ? backupError.message
+                : "BACKUP_FAILED",
+            backupId: null,
+          };
         }
-      };
 
-      if (backupResult?.reason === "DUPLICATE_FINGERPRINT_TEMPLATE") {
-        await rollbackEnroll();
-        throw httpError(
-          `This fingerprint is already enrolled for ${backupResult.conflictMemberCode || "another person"}. Each person must use a different finger.`,
-          409
-        );
-      }
+        const rollbackEnroll = async () => {
+          try {
+            await withSdkDevice(async () =>
+              runEnrollmentWorker(
+                {
+                  action: "delete-user",
+                  ip: device.ipAddress,
+                  port: device.port,
+                  userId: deviceUserId,
+                  confirmDelete: true,
+                  timeoutSeconds: 30,
+                },
+                () => {},
+                null
+              )
+            );
+          } catch {
+            /* best effort */
+          }
+          try {
+            await prisma.userBiometric.delete({ where: { id: saved.id } });
+          } catch {
+            /* best effort */
+          }
+        };
 
-      // Backup is required so Inactive→delete and Active→restore work like trainers.
-      if (!backupResult?.ok && !backupResult?.backupId) {
-        await rollbackEnroll();
-        throw httpError(
-          `Fingerprint capture succeeded but backup failed (${backupResult?.reason || "BACKUP_FAILED"}). Retry enrollment.`,
-          502
-        );
+        if (backupResult?.reason === "DUPLICATE_FINGERPRINT_TEMPLATE") {
+          await rollbackEnroll();
+          throw httpError(
+            `This fingerprint is already enrolled for ${backupResult.conflictMemberCode || "another person"}. Each person must use a different finger.`,
+            409
+          );
+        }
+
+        if (!backupResult?.ok && !backupResult?.backupId) {
+          await rollbackEnroll();
+          throw httpError(
+            `Fingerprint capture succeeded but backup failed (${backupResult?.reason || "BACKUP_FAILED"}). Retry enrollment.`,
+            502
+          );
+        }
       }
     }
 
