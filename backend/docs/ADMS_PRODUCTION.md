@@ -62,23 +62,49 @@ node scripts/set-device-adms.mjs GED7253701197
 
 Keep `ipAddress` in allowlist JSON for documentation; ADMS lifecycle matches on **serial**, not LAN IP.
 
-## 4. Gym PC enroll runbook (shared DB)
+## 4. Production enroll (VPS website + gym PC COM)
 
-1. Same `DATABASE_URL` as production MySQL.
-2. K40 on LAN + COM cable attached to this PC.
-3. Start backend (enroll needs COM):
+VPS cannot run the 32-bit ZK SDK. Enroll must execute on a **Windows gym PC**, while staff can still use the **production URL**.
+
+### A. Gym PC (COM worker)
+1. Same `DATABASE_URL` + same `BETTER_AUTH_SECRET` as VPS.
+2. K40 LAN + COM cable on this PC.
+3. Backend always on during gym hours:
 
 ```bash
 cd backend
-npm run dev
-# or: npm run start / pm2
+npm run start
+# or pm2
 ```
 
-4. Browser: `http://localhost:3008` (or LAN IP).
-5. Register member (or use member already created on VPS).
-6. Run **enroll** while member places finger on K40.
-7. Confirm verified backup exists (lifecycle auto-backup / PoC backup).
-8. After enroll, expire/restore can run from **VPS** via ADMS (PC not required for delete/restore).
+4. Make `:8008` reachable from the VPS (pick one):
+   - **Tailscale / VPN** — use PC Tailscale IP, e.g. `http://100.x.x.x:8008`
+   - **Cloudflare Tunnel** — HTTPS URL to local `8008`
+   - Public IP + firewall (less ideal)
+
+### B. VPS frontend env
+In `frontend/.env.local` (or PM2/env for Next):
+
+```env
+API_PROXY_URL=http://127.0.0.1:8008
+ENROLL_PROXY_URL=http://GYM_PC_REACHABLE:8008
+```
+
+Rebuild/restart frontend so Next rewrites enroll routes to the PC:
+
+- `/api/biometric/enrollment*`
+- `/api/biometric/staff-enrollment*`
+- `/api/biometric/trainer-enrollment*`
+
+Other APIs (members, ADMS, lifecycle) stay on VPS.
+
+### C. Staff flow
+1. Open production site (`http://167.86.104.132:3008`).
+2. Register member as usual.
+3. Click **Enroll Fingerprint** — request goes PC → COM → K40.
+4. Member places finger on the scanner at the gym.
+
+If `ENROLL_PROXY_URL` is unset, enroll hits VPS and fails with “32-bit SDK worker is not available”.
 
 ## 5. Lab verify checklist (before full cutover)
 
