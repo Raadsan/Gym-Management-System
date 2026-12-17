@@ -62,49 +62,28 @@ node scripts/set-device-adms.mjs GED7253701197
 
 Keep `ipAddress` in allowlist JSON for documentation; ADMS lifecycle matches on **serial**, not LAN IP.
 
-## 4. Production enroll (VPS website + gym PC COM)
+## 4. Production enroll (ADMS remote — preferred)
 
-VPS cannot run the 32-bit ZK SDK. Enroll must execute on a **Windows gym PC**, while staff can still use the **production URL**.
+With `connectionMode=ADMS` and `ZK_ADMS_ENROLL_ENABLED=true` (default), **VPS enroll works without COM**:
 
-### A. Gym PC (COM worker)
-1. Same `DATABASE_URL` + same `BETTER_AUTH_SECRET` as VPS.
-2. K40 LAN + COM cable on this PC.
-3. Backend always on during gym hours:
+1. Staff opens production site → Enroll Fingerprint.
+2. Backend queues `DATA UPDATE USERINFO` + `ENROLL_FP` on `/iclock/getrequest`.
+3. Member places finger on the **K40** when the device prompts.
+4. Device ACKs via `/iclock/devicecmd` → membership linked.
 
-```bash
-cd backend
-npm run start
-# or pm2
-```
+Requirements: K40 cloud URL → VPS `:8008`, device online (`getrequest` in logs).
 
-4. Make `:8008` reachable from the VPS (pick one):
-   - **Tailscale / VPN** — use PC Tailscale IP, e.g. `http://100.x.x.x:8008`
-   - **Cloudflare Tunnel** — HTTPS URL to local `8008`
-   - Public IP + firewall (less ideal)
+Note: verified COM template backup is skipped on ADMS enroll. Expire/restore safety is best after a later PC COM backup, or ADMS lifecycle delete/restore commands.
 
-### B. VPS frontend env
-In `frontend/.env.local` (or PM2/env for Next):
+### Optional: COM enroll via gym PC proxy
+
+If you prefer COM capture + immediate verified backup:
 
 ```env
-API_PROXY_URL=http://127.0.0.1:8008
-ENROLL_PROXY_URL=http://GYM_PC_REACHABLE:8008
+ENROLL_PROXY_URL=http://GYM_PC:8008
 ```
 
-Rebuild/restart frontend so Next rewrites enroll routes to the PC:
-
-- `/api/biometric/enrollment*`
-- `/api/biometric/staff-enrollment*`
-- `/api/biometric/trainer-enrollment*`
-
-Other APIs (members, ADMS, lifecycle) stay on VPS.
-
-### C. Staff flow
-1. Open production site (`http://167.86.104.132:3008`).
-2. Register member as usual.
-3. Click **Enroll Fingerprint** — request goes PC → COM → K40.
-4. Member places finger on the scanner at the gym.
-
-If `ENROLL_PROXY_URL` is unset, enroll hits VPS and fails with “32-bit SDK worker is not available”.
+(See Next `ENROLL_PROXY_URL` rewrites.) Leave unset when using ADMS enroll on VPS.
 
 ## 5. Lab verify checklist (before full cutover)
 

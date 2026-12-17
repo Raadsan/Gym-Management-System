@@ -23,6 +23,15 @@ export function powershellPath() {
   );
 }
 
+/** True when the 32-bit PowerShell + worker script exist (Windows COM enroll). */
+export function isSdkWorkerAvailable() {
+  try {
+    return fs.existsSync(powershellPath()) && fs.existsSync(workerPath);
+  } catch {
+    return false;
+  }
+}
+
 export function enrollTimeoutSeconds() {
   const requested = Number(process.env.ZK_ENROLL_TIMEOUT_SECONDS);
   return Number.isFinite(requested) && requested >= 30 ? requested : 120;

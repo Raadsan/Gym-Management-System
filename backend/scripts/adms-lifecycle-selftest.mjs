@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import {
   buildDeleteFingerCommand,
+  buildEnrollFpCommand,
   buildUpdateFingerCommand,
   buildUpdateUserCommand,
   formatAdmsCommandLine,
@@ -25,6 +26,10 @@ assert.match(buildUpdateUserCommand({ pin: "3", name: "MEM-1" }), /PIN=3/);
 assert.match(
   buildUpdateFingerCommand({ pin: "3", fingerIndex: 5, template: "ABC" }),
   /FID=5.*TMP=ABC/
+);
+assert.match(
+  buildEnrollFpCommand({ pin: "7", fingerIndex: 0 }),
+  /^ENROLL_FP PIN=7\tFID=0\tRETRY=3\tOVERWRITE=1$/
 );
 console.log("ok", line);
 

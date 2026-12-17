@@ -14,12 +14,17 @@ import {
   enrollmentBlockMessage,
 } from "./enrollment-affordance.helper.js";
 import {
+  enrollFingerprintViaAdms,
+  shouldUseAdmsEnrollment,
+} from "./enrollment.adms.js";
+import {
   claimEnrollmentSession,
   releaseEnrollmentSession,
 } from "./enrollment.lock.js";
 import {
   enrollTimeoutSeconds,
   httpError,
+  isSdkWorkerAvailable,
   runEnrollmentWorker,
   withSdkDevice,
   workerError,
@@ -251,35 +256,57 @@ async function executeEnrollment(session, access) {
     session.deviceId = device.id;
     const databaseIds = await loadDatabaseDeviceUserIds(device.id);
 
-    const result = await withSdkDevice(async () => {
-      const listed = await runEnrollmentWorker(
-        { action: "list", ip: device.ipAddress, port: device.port, timeoutSeconds: 20 },
-        (progress) => applyProgress(session, progress),
-        null
-      );
-      if (!listed.ok) throw workerError(listed);
-      const deviceIds = String(listed.userIds ?? "")
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      const deviceUserId = allocateDeviceUserId(deviceIds, databaseIds);
+    const useAdms =
+      shouldUseAdmsEnrollment(device, process.env) || !isSdkWorkerAvailable();
+
+    let result;
+    if (useAdms) {
+      // Production / VPS: remote ENROLL_FP over ADMS (no COM).
+      const freshDevice = await prisma.biometricDevice.findUnique({
+        where: { id: device.id },
+      });
+      const deviceUserId = allocateDeviceUserId([], databaseIds);
       if (!deviceUserId) throw httpError("No free device user ID is available", 409);
-      session.state = "waiting_for_finger";
-      session.message = "Please place your thumb on the ZKTeco fingerprint scanner.";
-      return runEnrollmentWorker(
-        {
-          action: "enroll",
-          ip: device.ipAddress,
-          port: device.port,
-          userId: deviceUserId,
-          name: member.fullName.replace(/[\r\n\t]/g, " ").trim() || member.memberCode,
-          fingerIndex: 0,
-          timeoutSeconds: enrollTimeoutSeconds(),
-        },
-        (progress) => applyProgress(session, progress),
-        session.cancelFile
-      );
-    });
+      result = await enrollFingerprintViaAdms({
+        device: freshDevice || device,
+        member,
+        deviceUserId,
+        fingerIndex: 0,
+        session,
+        onProgress: (progress) => applyProgress(session, progress),
+        env: process.env,
+      });
+    } else {
+      result = await withSdkDevice(async () => {
+        const listed = await runEnrollmentWorker(
+          { action: "list", ip: device.ipAddress, port: device.port, timeoutSeconds: 20 },
+          (progress) => applyProgress(session, progress),
+          null
+        );
+        if (!listed.ok) throw workerError(listed);
+        const deviceIds = String(listed.userIds ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean);
+        const deviceUserId = allocateDeviceUserId(deviceIds, databaseIds);
+        if (!deviceUserId) throw httpError("No free device user ID is available", 409);
+        session.state = "waiting_for_finger";
+        session.message = "Please place your thumb on the ZKTeco fingerprint scanner.";
+        return runEnrollmentWorker(
+          {
+            action: "enroll",
+            ip: device.ipAddress,
+            port: device.port,
+            userId: deviceUserId,
+            name: member.fullName.replace(/[\r\n\t]/g, " ").trim() || member.memberCode,
+            fingerIndex: 0,
+            timeoutSeconds: enrollTimeoutSeconds(),
+          },
+          (progress) => applyProgress(session, progress),
+          session.cancelFile
+        );
+      });
+    }
 
     if (!result.ok) throw workerError(result);
     if (!result.templateLength || result.templateLength <= 0) {
@@ -335,66 +362,80 @@ async function executeEnrollment(session, access) {
       );
     }
 
-    // Phase 8N.17: automatic verified backup so expire-delete never runs without restore path.
-    // Duplicate fingerprint bytes on another PIN → roll back enroll (K40 1:N breaks).
+    // COM auto-backup (verified template) — skip when ADMS-only (no SDK on VPS).
     let backupResult = null;
-    try {
-      const { tryCaptureVerifiedBackupAfterEnrollment } = await import(
-        "../lifecycle/lifecycle.auto-backup.js"
-      );
-      backupResult = await tryCaptureVerifiedBackupAfterEnrollment(
-        prisma,
-        saved.id,
-        process.env
-      );
-    } catch (backupError) {
-      console.error(
-        "[enrollment] post-enroll auto-backup failed:",
-        backupError instanceof Error ? backupError.message : backupError
-      );
-    }
+    if (result.mode !== "ADMS" && isSdkWorkerAvailable()) {
+      try {
+        const { tryCaptureVerifiedBackupAfterEnrollment } = await import(
+          "../lifecycle/lifecycle.auto-backup.js"
+        );
+        backupResult = await tryCaptureVerifiedBackupAfterEnrollment(
+          prisma,
+          saved.id,
+          process.env
+        );
+      } catch (backupError) {
+        console.error(
+          "[enrollment] post-enroll auto-backup failed:",
+          backupError instanceof Error ? backupError.message : backupError
+        );
+      }
 
-    if (backupResult?.reason === "DUPLICATE_FINGERPRINT_TEMPLATE") {
-      const conflictCode = backupResult.conflictMemberCode || "another member";
-      try {
-        await withSdkDevice(async () =>
-          runEnrollmentWorker(
-            {
-              action: "delete-user",
-              ip: device.ipAddress,
-              port: device.port,
-              userId: String(saved.deviceUserId),
-              confirmDelete: true,
-              timeoutSeconds: 30,
-            },
-            () => {},
-            null
-          )
-        );
-      } catch (rollbackError) {
-        console.error(
-          "[enrollment] duplicate-finger device rollback failed:",
-          rollbackError instanceof Error ? rollbackError.message : rollbackError
+      if (backupResult?.reason === "DUPLICATE_FINGERPRINT_TEMPLATE") {
+        const conflictCode = backupResult.conflictMemberCode || "another member";
+        try {
+          await withSdkDevice(async () =>
+            runEnrollmentWorker(
+              {
+                action: "delete-user",
+                ip: device.ipAddress,
+                port: device.port,
+                userId: String(saved.deviceUserId),
+                confirmDelete: true,
+                timeoutSeconds: 30,
+              },
+              () => {},
+              null
+            )
+          );
+        } catch (rollbackError) {
+          console.error(
+            "[enrollment] duplicate-finger device rollback failed:",
+            rollbackError instanceof Error ? rollbackError.message : rollbackError
+          );
+        }
+        try {
+          await prisma.memberBiometric.delete({ where: { id: saved.id } });
+        } catch (dbRollbackError) {
+          console.error(
+            "[enrollment] duplicate-finger DB rollback failed:",
+            dbRollbackError instanceof Error ? dbRollbackError.message : dbRollbackError
+          );
+        }
+        throw httpError(
+          `This fingerprint is already enrolled for ${conflictCode}. Each member must use a different finger. K40 cannot identify two members with the same fingerprint.`,
+          409
         );
       }
-      try {
-        await prisma.memberBiometric.delete({ where: { id: saved.id } });
-      } catch (dbRollbackError) {
-        console.error(
-          "[enrollment] duplicate-finger DB rollback failed:",
-          dbRollbackError instanceof Error ? dbRollbackError.message : dbRollbackError
-        );
-      }
-      throw httpError(
-        `This fingerprint is already enrolled for ${conflictCode}. Each member must use a different finger. K40 cannot identify two members with the same fingerprint.`,
-        409
+    } else if (result.mode === "ADMS") {
+      console.info(
+        "[enrollment]",
+        JSON.stringify({
+          event: "adms_enroll_completed",
+          memberBiometricId: saved.id,
+          deviceUserId: saved.deviceUserId,
+          note: "Verified COM backup skipped on ADMS enroll; run PC backup later for expire/restore safety",
+        })
       );
     }
 
     session.state = "completed";
     session.deviceUserId = saved.deviceUserId;
     session.enrolledAt = saved.enrolledAt;
-    session.message = "Fingerprint Enrolled Successfully";
+    session.message =
+      result.mode === "ADMS"
+        ? "Fingerprint Enrolled Successfully (ADMS). Place finger on the K40 if prompted."
+        : "Fingerprint Enrolled Successfully";
     session.error = null;
   } catch (error) {
     if (session.state !== "cancelled") session.state = "failed";

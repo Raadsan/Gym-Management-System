@@ -36,6 +36,22 @@ export function buildDeleteFingerCommand({ pin, fingerIndex }) {
   return `DATA DELETE FINGERTMP PIN=${String(pin)}\tFID=${FID}`;
 }
 
+/**
+ * Remote fingerprint enroll on device (PUSH 12.6.1).
+ * Wire: C:id:ENROLL_FP PIN=..\tFID=..\tRETRY=..\tOVERWRITE=..
+ */
+export function buildEnrollFpCommand({
+  pin,
+  fingerIndex = 0,
+  retry = 3,
+  overwrite = 1,
+} = {}) {
+  const FID = Number(fingerIndex);
+  const r = Number.isFinite(Number(retry)) ? Number(retry) : 3;
+  const o = Number(overwrite) ? 1 : 0;
+  return `ENROLL_FP PIN=${String(pin)}\tFID=${FID}\tRETRY=${r}\tOVERWRITE=${o}`;
+}
+
 export function buildUpdateUserCommand({ pin, name = "MEM" }) {
   const safeName = String(name || "MEM")
     .replace(/[\t\r\n]/g, " ")
