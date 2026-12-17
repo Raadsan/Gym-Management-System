@@ -701,7 +701,46 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
     return scheduleRetry(db, job, del.error || del.message || "DELETE_FAILED");
   }
 
-  // Confirm absence after delete (do not trust delete alone).
+  // ADMS: trust device DELETE_FP ACKs (all finger slots). Do NOT re-probe via
+  // the in-memory presence cache — clearing the cache then probing always
+  // looked like "confirmed absent" even when the K40 still had the template.
+  const admsAckDelete =
+    String(device?.connectionMode || "").toUpperCase() === "ADMS" &&
+    String(del.message || "").startsWith("ADMS_DELETE");
+  if (admsAckDelete) {
+    await markDeletedOnDevice(db, { backup, mapping }, env);
+    await writeLifecycleAudit(db, {
+      jobId: job.id,
+      memberBiometricId: mapping.id,
+      deviceId: mapping.deviceId,
+      deviceUserId: mapping.deviceUserId,
+      backupId: backup?.id ?? null,
+      operation: "DEVICE_DELETE",
+      success: true,
+      applied: true,
+      dryRun: false,
+      detail: JSON.stringify({
+        deletedIndexes: del.deletedIndexes,
+        confirmedAbsent: true,
+        verify: "ADMS_CMD_ACK",
+        batchId: del.batchId || null,
+      }),
+    });
+    return finishJob(db, job.id, {
+      status: "SUCCEEDED",
+      attempts: (job.attempts || 0) + 1,
+      resultJson: {
+        mode: "apply",
+        dryRun: false,
+        applied: true,
+        deletedIndexes: del.deletedIndexes,
+        confirmedAbsent: true,
+        verify: "ADMS_CMD_ACK",
+      },
+    });
+  }
+
+  // Confirm absence after delete (COM / non-ADMS — do not trust delete alone).
   // Fail-closed: probe.ok must be true; failed export with empty indexes
   // is uncertainty — never mark REMOVED / applied.
   const post = await devicePort.probeTemplates(

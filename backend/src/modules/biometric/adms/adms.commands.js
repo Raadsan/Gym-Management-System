@@ -82,6 +82,11 @@ export function buildDeleteFingerCommand({ pin, fingerIndex }) {
   return `DATA DELETE FINGERTMP PIN=${String(pin)}\tFID=${FID}`;
 }
 
+/** Delete all fingerprint templates for a PIN (keep USERINFO). */
+export function buildDeleteAllFingersCommand({ pin }) {
+  return `DATA DELETE FINGERTMP PIN=${String(pin)}`;
+}
+
 /** Remove user (and templates) from device — used for ADMS expire without backup. */
 export function buildDeleteUserCommand({ pin }) {
   return `DATA DELETE USERINFO PIN=${String(pin)}`;

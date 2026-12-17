@@ -6,6 +6,7 @@ import { checksumTemplate } from "../biometric-poc/biometric-poc.crypto.js";
 import {
   admsCommandTimeoutMs,
   admsOnlineWindowMs,
+  buildDeleteAllFingersCommand,
   buildDeleteFingerCommand,
   buildDeleteUserCommand,
   buildUpdateFingerCommand,
@@ -216,14 +217,26 @@ export function createAdmsLifecycleDevicePort({
 
       return guarded(args, fingerIndexes.length ? fingerIndexes : [0], async ({ sn }) => {
         const pin = String(args.deviceUserId);
+        // Wipe every common FID plus a PIN-level FINGERTMP delete so residual
+        // templates cannot remain after a single FID=0 ACK.
+        const slots = [
+          ...new Set(
+            (fingerIndexes.length ? fingerIndexes : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).map(
+              Number
+            )
+          ),
+        ];
         const bodies = args.deleteEntireUser
           ? [buildDeleteUserCommand({ pin })]
-          : fingerIndexes.map((fingerIndex) =>
-              buildDeleteFingerCommand({ pin, fingerIndex })
-            );
+          : [
+              buildDeleteAllFingersCommand({ pin }),
+              ...slots.map((fingerIndex) =>
+                buildDeleteFingerCommand({ pin, fingerIndex })
+              ),
+            ];
         const purposes = args.deleteEntireUser
           ? ["DELETE_USER"]
-          : fingerIndexes.map(() => "DELETE_FP");
+          : ["DELETE_FP_ALL", ...slots.map(() => "DELETE_FP")];
         const { batchId } = await enqueueAdmsBatch({
           sn,
           bodies,
@@ -241,13 +254,13 @@ export function createAdmsLifecycleDevicePort({
             batchId,
           });
         }
-        clearFingersFromPresence(sn, pin, fingerIndexes.length ? fingerIndexes : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        clearFingersFromPresence(sn, pin, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
         setPresence(sn, pin, []);
         return {
           ok: true,
           dryRun: false,
           applied: true,
-          deletedIndexes: fingerIndexes.length ? fingerIndexes : [0],
+          deletedIndexes: slots,
           presentIndexes: [],
           deviceUserId: pin,
           message: args.deleteEntireUser ? "ADMS_DELETE_USER_OK" : "ADMS_DELETE_OK",
