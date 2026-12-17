@@ -691,6 +691,118 @@ async function processRenewRestore(db, job, ctx, devicePort, env, at) {
   const fullyPaid = Boolean(selected.fullyPaid);
   const valid = Boolean(selected.validNow) && selected.denialReason == null;
 
+  // ADMS without COM backup: renew = remote ENROLL_FP (member places finger again).
+  const admsReenrollPlan = planRenewRestore({
+    mapping,
+    backup,
+    device,
+    membershipFullyPaid: fullyPaid,
+    membershipValid: valid,
+    deviceOnline: true,
+    checksumValid: Boolean(backup),
+  });
+  if (admsReenrollPlan.action === "RE_ENROLL") {
+    const applyReenroll = jobAllowsHardware(
+      job,
+      isBiometricLifecycleApplyEnabled(env)
+    );
+    if (!applyReenroll) {
+      await writeLifecycleAudit(db, {
+        jobId: job.id,
+        memberBiometricId: mapping.id,
+        deviceId: mapping.deviceId,
+        deviceUserId: mapping.deviceUserId,
+        backupId: backup?.id,
+        operation: "DEVICE_RESTORE",
+        success: true,
+        applied: false,
+        dryRun: true,
+        detail: JSON.stringify({ mode: "ADMS_REENROLL_DRY" }),
+      });
+      return finishJob(db, job.id, {
+        status: "SUCCEEDED",
+        attempts: (job.attempts || 0) + 1,
+        resultJson: {
+          mode: lifecycleModeFromJob(job),
+          dryRun: true,
+          wouldReenroll: true,
+          authEnabled: false,
+        },
+      });
+    }
+  }
+  if (admsReenrollPlan.action === "RE_ENROLL") {
+    const member =
+      (await db.member.findUnique({
+        where: { id: mapping.memberId },
+        select: { id: true, fullName: true, memberCode: true },
+      })) || { memberCode: mapping.memberCode, fullName: mapping.memberCode };
+    const freshDevice = await db.biometricDevice.findUnique({
+      where: { id: device.id },
+    });
+    try {
+      const { enrollFingerprintViaAdms } = await import(
+        "../enrollment/enrollment.adms.js"
+      );
+      const enrolled = await enrollFingerprintViaAdms({
+        device: freshDevice || device,
+        member,
+        deviceUserId: String(mapping.deviceUserId),
+        fingerIndex: 0,
+        env,
+      });
+      if (!enrolled?.ok) {
+        throw new Error(enrolled?.error || "ADMS_REENROLL_FAILED");
+      }
+      await db.memberBiometric.update({
+        where: { id: mapping.id },
+        data: {
+          deviceTemplateState: "ON_DEVICE",
+          authorizationStatus: "ENABLED",
+          restoreRequiredUntilVerified: false,
+          enrollmentStatus: "ENROLLED",
+          status: "ACTIVE",
+        },
+      });
+      await writeLifecycleAudit(db, {
+        jobId: job.id,
+        memberBiometricId: mapping.id,
+        deviceId: mapping.deviceId,
+        deviceUserId: mapping.deviceUserId,
+        backupId: backup?.id,
+        operation: "DEVICE_RESTORE",
+        success: true,
+        applied: true,
+        dryRun: false,
+        detail: JSON.stringify({
+          mode: "ADMS_REENROLL",
+          batchId: enrolled.batchId || null,
+        }),
+      });
+      return finishJob(db, job.id, {
+        status: "SUCCEEDED",
+        attempts: (job.attempts || 0) + 1,
+        resultJson: {
+          mode: "apply",
+          applied: true,
+          admsReenroll: true,
+          authEnabled: true,
+        },
+      });
+    } catch (error) {
+      await disableAuth(db, mapping, {
+        jobId: job.id,
+        backupId: backup?.id,
+        detail: "ADMS_REENROLL_FAILED",
+      });
+      return scheduleRetry(
+        db,
+        job,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  }
+
   let checksumValid = true;
   let plainFingers = null;
   if (isVerifiedBackup(backup) || backup?.status === "DELETED_ON_DEVICE") {

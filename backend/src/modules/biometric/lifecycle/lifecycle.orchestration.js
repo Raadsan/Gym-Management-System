@@ -176,7 +176,24 @@ export function planRenewRestore({
       nextJobStatus: "SKIPPED_NOT_ELIGIBLE",
     };
   }
+  const admsReenrollOk =
+    String(device?.connectionMode || "").toUpperCase() === "ADMS" &&
+    String(process.env.ZK_ADMS_RENEW_REENROLL_WITHOUT_BACKUP || "true").toLowerCase() !==
+      "false";
+
   if (!isRestorableBackup(backup) && !isVerifiedBackup(backup)) {
+    // No COM template backup (typical after ADMS enroll): renew = remote ENROLL_FP again.
+    if (admsReenrollOk) {
+      return {
+        action: "RE_ENROLL",
+        reason: "ADMS_REENROLL_WITHOUT_BACKUP",
+        mayRestore: false,
+        mayReenroll: true,
+        enableAuth: false,
+        fingerIndexes: [0],
+        nextJobStatus: "SUCCEEDED",
+      };
+    }
     return {
       action: "SKIP",
       reason: "NO_VERIFIED_BACKUP",

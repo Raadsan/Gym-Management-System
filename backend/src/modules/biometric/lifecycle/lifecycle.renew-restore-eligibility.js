@@ -125,7 +125,13 @@ export function evaluateRenewRestoreMappingEligibility({
     };
   }
 
-  if (cryptoKeyAvailable === false) {
+  const dev = device || mapping.device;
+  const admsReenrollOk =
+    String(dev?.connectionMode || "").toUpperCase() === "ADMS" &&
+    String(env.ZK_ADMS_RENEW_REENROLL_WITHOUT_BACKUP || "true").toLowerCase() !==
+      "false";
+
+  if (cryptoKeyAvailable === false && !admsReenrollOk) {
     return {
       eligible: false,
       reason: RENEW_RESTORE_BLOCK.CRYPTO_KEY_UNAVAILABLE,
@@ -133,7 +139,6 @@ export function evaluateRenewRestoreMappingEligibility({
     };
   }
 
-  const dev = device || mapping.device;
   if (dev && String(dev.status || "") !== "ACTIVE") {
     return {
       eligible: false,
@@ -151,12 +156,18 @@ export function evaluateRenewRestoreMappingEligibility({
   }
 
   if (!backup) {
+    if (admsReenrollOk) {
+      return { eligible: true, reason: null, needsRestore: true, admsReenroll: true };
+    }
     return { eligible: false, reason: RENEW_RESTORE_BLOCK.NO_BACKUP, needsRestore: true };
   }
   if (!isRestorableBackup(backup) && !isVerifiedBackup(backup)) {
+    if (admsReenrollOk) {
+      return { eligible: true, reason: null, needsRestore: true, admsReenroll: true };
+    }
     return { eligible: false, reason: RENEW_RESTORE_BLOCK.BACKUP_INVALID, needsRestore: true };
   }
-  if (!backupIdentityMatches({ backup, device: dev, mapping })) {
+  if (!backupIdentityMatches({ backup, device: dev, mapping }) && !admsReenrollOk) {
     return {
       eligible: false,
       reason: RENEW_RESTORE_BLOCK.BACKUP_IDENTITY_MISMATCH,
