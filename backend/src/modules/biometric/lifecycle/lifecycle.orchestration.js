@@ -98,13 +98,15 @@ export function planExpireDelete({ mapping, backup, device, isStaff = false }) {
 
   if (!isVerifiedBackup(backup)) {
     if (admsNoBackupOk) {
+      // Fingerprint templates only — keep USERINFO on device so renew can
+      // restore/re-enroll the same PIN without recreating the whole user.
       return {
         action: "DELETE",
-        reason: "ADMS_DELETE_WITHOUT_BACKUP",
+        reason: "ADMS_DELETE_FP_WITHOUT_BACKUP",
         mayDelete: true,
         disableAuth: true,
         fingerIndexes: [0],
-        deleteEntireUser: true,
+        deleteEntireUser: false,
         allowUnbackedDelete: true,
         preserveMapping: true,
         preserveBackupRef: true,

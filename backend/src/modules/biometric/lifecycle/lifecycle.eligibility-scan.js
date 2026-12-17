@@ -79,8 +79,9 @@ export async function findExpireDeleteCandidateMemberIds(
 }
 
 /**
- * Members whose mapping needs restore (REMOVED / restoreRequired) with backup,
- * and who have an ACTIVE calendar-valid fully-paid membership.
+ * Members whose mapping needs restore (REMOVED / restoreRequired).
+ * Backup is optional: ADMS renew can RE_ENROLL via ENROLL_FP when
+ * ZK_ADMS_RENEW_REENROLL_WITHOUT_BACKUP is enabled.
  *
  * @param {import("@prisma/client").PrismaClient} db
  */
@@ -93,7 +94,6 @@ export async function findRenewRestoreCandidateMemberIds(
   const rows = await db.memberBiometric.findMany({
     where: {
       enrollmentStatus: "ENROLLED",
-      activeBackupId: { not: null },
       status: "ACTIVE",
       OR: [
         { deviceTemplateState: "REMOVED" },

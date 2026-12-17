@@ -610,8 +610,14 @@ export async function enqueueRenewRestoreJobs(db, {
       continue;
     }
 
+    const admsReenroll = Boolean(eligibility.admsReenroll);
+
     // Fail closed: backup must match mapping + device + PIN serial identity.
-    if (!backupIdentityMatches({ backup, device: mapping.device, mapping })) {
+    // ADMS re-enroll without backup skips this gate (no template row yet).
+    if (
+      !admsReenroll &&
+      !backupIdentityMatches({ backup, device: mapping.device, mapping })
+    ) {
       await writeLifecycleAudit(db, {
         memberBiometricId: mapping.id,
         deviceId: mapping.deviceId,
@@ -628,7 +634,9 @@ export async function enqueueRenewRestoreJobs(db, {
     }
 
     // Restrict restore fingers to allowlisted indexes for this exact mapping.
-    const backupFingers = fingerIndexesFromBackup(backup);
+    const backupFingers = admsReenroll
+      ? [0]
+      : fingerIndexesFromBackup(backup);
     const allowedSet = new Set(
       allowlistedFingerIndexes(allowlist, {
         mappingId: mapping.id,
@@ -638,13 +646,15 @@ export async function enqueueRenewRestoreJobs(db, {
         memberCode: mapping.memberCode,
       }).map(Number)
     );
-    const allowedFingers = backupFingers.filter((f) => allowedSet.has(Number(f)));
+    const allowedFingers = admsReenroll
+      ? backupFingers
+      : backupFingers.filter((f) => allowedSet.has(Number(f)));
     if (!allowedFingers.length) {
       await writeLifecycleAudit(db, {
         memberBiometricId: mapping.id,
         deviceId: mapping.deviceId,
         deviceUserId: mapping.deviceUserId,
-        backupId: backup.id,
+        backupId: backup?.id ?? null,
         operation: "SKIP",
         success: false,
         applied: false,
@@ -684,11 +694,11 @@ export async function enqueueRenewRestoreJobs(db, {
           mapping.authorizationStatus = "ENABLED";
           mapping.restoreRequiredUntilVerified = false;
           mapping.deviceTemplateState = "ON_DEVICE";
-          await writeLifecycleAudit(db, {
+      await writeLifecycleAudit(db, {
             memberBiometricId: mapping.id,
             deviceId: mapping.deviceId,
             deviceUserId: mapping.deviceUserId,
-            backupId: backup.id,
+            backupId: backup?.id ?? null,
             jobId: existing.id,
             operation: "AUTH_ENABLE",
             success: true,
@@ -728,7 +738,7 @@ export async function enqueueRenewRestoreJobs(db, {
         memberBiometricId: mapping.id,
         deviceId: mapping.deviceId,
         deviceUserId: mapping.deviceUserId,
-        backupId: backup.id,
+        backupId: backup?.id ?? null,
         operation: "AUTH_DISABLE",
         success: true,
         applied: false,
@@ -742,7 +752,7 @@ export async function enqueueRenewRestoreJobs(db, {
       status: "PENDING",
       memberId,
       memberBiometricId: mapping.id,
-      backupId: backup.id,
+      backupId: backup?.id ?? null,
       deviceId: mapping.deviceId,
       idempotencyKey,
       nextAttemptAt: new Date(),
@@ -753,6 +763,7 @@ export async function enqueueRenewRestoreJobs(db, {
         preservePin: String(mapping.deviceUserId),
         allowlistPin: String(mapping.deviceUserId),
         renewedMembershipId: membership.id,
+        admsReenroll,
       },
     });
     if (job) enqueued.push(job);
