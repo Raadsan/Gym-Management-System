@@ -460,9 +460,17 @@ export function createComLifecycleDevicePort({
   };
 }
 
+function connectionModeOf(args = {}) {
+  return String(
+    args.device?.connectionMode || args.connectionMode || "TCP"
+  )
+    .trim()
+    .toUpperCase();
+}
+
 /**
  * Factory used by jobs/scheduler.
- * APPLY=false → noop. APPLY=true → COM allowlisted port.
+ * APPLY=false → noop. APPLY=true → multiplex COM (TCP) vs ADMS by device.connectionMode.
  * Pass deps.withSdkDevice / deps.runEnrollmentWorker in tests (never live COM).
  */
 export function createLifecycleDevicePort(env = process.env, deps = {}) {
@@ -507,11 +515,49 @@ export function createLifecycleDevicePort(env = process.env, deps = {}) {
           });
         };
 
-  return createComLifecycleDevicePort({
+  const comPort = createComLifecycleDevicePort({
     env,
     allowlist,
     withSdkDevice,
     runEnrollmentWorker,
     timeoutSeconds: deps.timeoutSeconds || 90,
   });
+
+  let admsPort = deps.admsPort || null;
+  async function getAdmsPort() {
+    if (admsPort) return admsPort;
+    const { createAdmsLifecycleDevicePort } = await import(
+      "./lifecycle.adms-device-port.js"
+    );
+    admsPort = createAdmsLifecycleDevicePort({
+      env,
+      allowlist,
+      timeoutMs: deps.admsTimeoutMs,
+    });
+    return admsPort;
+  }
+
+  async function selectPort(args) {
+    if (connectionModeOf(args) === "ADMS") {
+      return getAdmsPort();
+    }
+    return comPort;
+  }
+
+  return {
+    allowlist,
+    mode: "MULTIPLEX",
+    async probeTemplates(args = {}) {
+      const port = await selectPort(args);
+      return port.probeTemplates(args);
+    },
+    async deleteFingers(args = {}) {
+      const port = await selectPort(args);
+      return port.deleteFingers(args);
+    },
+    async restoreTemplates(args = {}) {
+      const port = await selectPort(args);
+      return port.restoreTemplates(args);
+    },
+  };
 }

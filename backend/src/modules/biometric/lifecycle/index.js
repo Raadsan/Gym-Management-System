@@ -104,6 +104,10 @@ export {
   createNoopDevicePort,
 } from "./lifecycle.device-port.js";
 export {
+  createAdmsLifecycleDevicePort,
+  createAdmsLifecycleDevicePortIfEnabled,
+} from "./lifecycle.adms-device-port.js";
+export {
   assertLifecycleHardwareTargetAllowed,
   assertProductionApplyNotOnHold,
   assertVerifiedBackupForHardware,

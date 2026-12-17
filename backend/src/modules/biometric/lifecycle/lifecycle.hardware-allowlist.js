@@ -314,6 +314,8 @@ export function assertLifecycleHardwareTargetAllowed(
   // Legacy single-object allowlist (tests / staging default object without mode).
   const mode = allowlist.mode || "single";
 
+  const isAdms = String(target.connectionMode || "").trim().toUpperCase() === "ADMS";
+
   if (mode === "entries") {
     if (!allowlist.entries?.length) {
       throw deny(
@@ -346,11 +348,20 @@ export function assertLifecycleHardwareTargetAllowed(
         { mappingId, memberId, pin, memberCode }
       );
     }
-    if (!ip || ip !== entry.ip) {
-      throw deny("HW_ALLOWLIST_IP", "Lifecycle hardware blocked: device IP not allowlisted", {
-        expected: entry.ip,
-        got: ip || null,
-      });
+    // ADMS targets are identified by serial (SN); LAN IP/port are optional.
+    if (!isAdms) {
+      if (!ip || ip !== entry.ip) {
+        throw deny("HW_ALLOWLIST_IP", "Lifecycle hardware blocked: device IP not allowlisted", {
+          expected: entry.ip,
+          got: ip || null,
+        });
+      }
+      if (!port || Number(port) !== Number(entry.port)) {
+        throw deny("HW_ALLOWLIST_PORT", "Lifecycle hardware blocked: device port not allowlisted", {
+          expected: entry.port,
+          got: port || null,
+        });
+      }
     }
     if (!serial || serial !== entry.serial) {
       throw deny(
@@ -358,12 +369,6 @@ export function assertLifecycleHardwareTargetAllowed(
         "Lifecycle hardware blocked: device serial not allowlisted",
         { expected: entry.serial, got: serial || null }
       );
-    }
-    if (!port || Number(port) !== Number(entry.port)) {
-      throw deny("HW_ALLOWLIST_PORT", "Lifecycle hardware blocked: device port not allowlisted", {
-        expected: entry.port,
-        got: port || null,
-      });
     }
     if (!fingers.length) {
       throw deny("HW_ALLOWLIST_FINGER", "Lifecycle hardware blocked: finger index required", {});
@@ -381,22 +386,24 @@ export function assertLifecycleHardwareTargetAllowed(
   }
 
   // Staging / single-target
-  if (!ip || ip !== allowlist.ip) {
-    throw deny("HW_ALLOWLIST_IP", "Lifecycle hardware blocked: device IP not allowlisted", {
-      expected: allowlist.ip,
-      got: ip || null,
-    });
+  if (!isAdms) {
+    if (!ip || ip !== allowlist.ip) {
+      throw deny("HW_ALLOWLIST_IP", "Lifecycle hardware blocked: device IP not allowlisted", {
+        expected: allowlist.ip,
+        got: ip || null,
+      });
+    }
+    if (allowlist.port && port && Number(port) !== Number(allowlist.port)) {
+      throw deny("HW_ALLOWLIST_PORT", "Lifecycle hardware blocked: device port not allowlisted", {
+        expected: allowlist.port,
+        got: port,
+      });
+    }
   }
   if (!serial || serial !== allowlist.serial) {
     throw deny("HW_ALLOWLIST_SERIAL", "Lifecycle hardware blocked: device serial not allowlisted", {
       expected: allowlist.serial,
       got: serial || null,
-    });
-  }
-  if (allowlist.port && port && Number(port) !== Number(allowlist.port)) {
-    throw deny("HW_ALLOWLIST_PORT", "Lifecycle hardware blocked: device port not allowlisted", {
-      expected: allowlist.port,
-      got: port,
     });
   }
   if (!pin || pin !== allowlist.pin) {

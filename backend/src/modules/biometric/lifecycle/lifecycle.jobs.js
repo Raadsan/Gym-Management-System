@@ -82,12 +82,15 @@ function hardwarePortArgs({ mapping, device, backup, fingerIndexes, fingers }) {
     deviceUserId: mapping?.deviceUserId,
     fingerIndexes,
     fingers,
+    connectionMode: device?.connectionMode || "TCP",
     device: device
       ? {
           id: device.id,
           ipAddress: device.ipAddress,
           serialNumber: device.serialNumber,
           port: device.port,
+          connectionMode: device.connectionMode || "TCP",
+          lastSeenAt: device.lastSeenAt || null,
         }
       : null,
     mapping: mapping
@@ -96,6 +99,7 @@ function hardwarePortArgs({ mapping, device, backup, fingerIndexes, fingers }) {
           memberId: mapping.memberId,
           deviceUserId: mapping.deviceUserId,
           memberCode: mapping.memberCode || null,
+          deviceTemplateState: mapping.deviceTemplateState || null,
         }
       : null,
     backup: backup

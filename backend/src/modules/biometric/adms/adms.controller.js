@@ -1,4 +1,8 @@
 import {
+  acknowledgeAdmsCommand,
+  dequeueNextAdmsCommand,
+} from "./adms.commands.js";
+import {
   assertAdmsDeviceAcceptable,
   buildCdataOptionsReply,
   findAdmsDeviceBySerial,
@@ -116,7 +120,7 @@ export async function postCdata(req, res) {
 }
 
 /**
- * GET /iclock/getrequest — command poll (no-op for now)
+ * GET /iclock/getrequest — dequeue next PUSH command for this SN
  */
 export async function getRequest(req, res) {
   const sn = readSerial(req);
@@ -138,23 +142,47 @@ export async function getRequest(req, res) {
   }
 
   await markAdmsDeviceSeen(device.id);
-  // Empty command queue — do not send unlock/enroll/voice/display commands
-  return sendText(res, 200, "OK");
+
+  const next = await dequeueNextAdmsCommand(sn);
+  if (!next) {
+    return sendText(res, 200, "OK");
+  }
+
+  logAdms("getrequest_cmd", {
+    sn,
+    deviceId: device.id,
+    cmdId: next.cmdId,
+    purpose: next.purpose || null,
+    batchId: next.batchId || null,
+  });
+  // Device expects plain command line(s); trailing newline required by many firmwares.
+  return sendText(res, 200, next.fullLine);
 }
 
 /**
- * POST /iclock/devicecmd — command result callback (ack only)
+ * POST /iclock/devicecmd — command result callback
  */
 export async function postDeviceCmd(req, res) {
   const sn = readSerial(req);
+  const cmdId = req.query.CmdID ?? req.query.ID ?? null;
+  const returnCode = req.query.Return ?? req.query.return ?? null;
   logAdms("devicecmd", {
     method: "POST",
     path: req.path,
     sn: sn || null,
-    query: {
-      CmdID: req.query.CmdID ?? req.query.ID ?? null,
-      Return: req.query.Return ?? null,
-    },
+    query: { CmdID: cmdId, Return: returnCode },
+  });
+
+  const result = await acknowledgeAdmsCommand({
+    cmdId,
+    returnCode,
+    sn: sn || null,
+  });
+  logAdms("devicecmd_acked", {
+    sn: sn || null,
+    cmdId: result.cmdId || cmdId,
+    ok: result.ok,
+    code: result.code || null,
   });
   return sendText(res, 200, "OK");
 }

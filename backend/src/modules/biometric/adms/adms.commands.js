@@ -1,0 +1,302 @@
+/**
+ * ADMS / PUSH command queue: enqueue → device GET /iclock/getrequest →
+ * POST /iclock/devicecmd ACK. Used by lifecycle ADMS device port.
+ */
+import { randomBytes } from "node:crypto";
+import { prisma } from "../../../lib/prisma.js";
+
+/** @type {Map<string, { resolve: Function, reject: Function, timer: NodeJS.Timeout }>} */
+const waiters = new Map();
+
+let cmdSeq = 0;
+
+export function nextAdmsCmdId() {
+  cmdSeq = (cmdSeq + 1) % 1_000_000;
+  return `${Date.now() % 1_000_000_000}${String(cmdSeq).padStart(6, "0")}`;
+}
+
+export function nextAdmsBatchId() {
+  return `b_${Date.now().toString(36)}_${randomBytes(4).toString("hex")}`;
+}
+
+/**
+ * ZK PUSH wire line for one command.
+ * @param {string} cmdId
+ * @param {string} body e.g. "DATA DELETE FINGERTMP PIN=3\tFID=0"
+ */
+export function formatAdmsCommandLine(cmdId, body) {
+  const id = String(cmdId || "").trim();
+  const payload = String(body || "").trim();
+  if (!id || !payload) throw new Error("ADMS command requires cmdId and body");
+  return `C:${id}:${payload}`;
+}
+
+export function buildDeleteFingerCommand({ pin, fingerIndex }) {
+  const FID = Number(fingerIndex);
+  return `DATA DELETE FINGERTMP PIN=${String(pin)}\tFID=${FID}`;
+}
+
+export function buildUpdateUserCommand({ pin, name = "MEM" }) {
+  const safeName = String(name || "MEM")
+    .replace(/[\t\r\n]/g, " ")
+    .slice(0, 24);
+  // Common PUSH dialect: "DATA UPDATE USERINFO PIN=..\tName=.."
+  return [
+    `DATA UPDATE USERINFO PIN=${String(pin)}`,
+    `Name=${safeName}`,
+    "Pri=0",
+    "Passwd=",
+    "Card=",
+    "Grp=1",
+    "TZ=0000000100000000",
+    "Verify=0",
+  ].join("\t");
+}
+
+export function buildUpdateFingerCommand({ pin, fingerIndex, template, valid = 1 }) {
+  const tmp = String(template || "");
+  const FID = Number(fingerIndex);
+  return [
+    `DATA UPDATE FINGERTMP PIN=${String(pin)}`,
+    `FID=${FID}`,
+    `Size=${tmp.length}`,
+    `Valid=${Number(valid) ? 1 : 0}`,
+    `TMP=${tmp}`,
+  ].join("\t");
+}
+
+/**
+ * @param {object} opts
+ * @param {string} opts.sn
+ * @param {string} opts.body
+ * @param {string} [opts.batchId]
+ * @param {string} [opts.jobId]
+ * @param {string} [opts.purpose]
+ * @param {string} [opts.deviceId]
+ * @param {string} [opts.cmdId]
+ */
+export async function enqueueAdmsCommand(opts = {}) {
+  const sn = String(opts.sn || "").trim();
+  if (!sn) throw new Error("enqueueAdmsCommand requires sn");
+  const cmdId = String(opts.cmdId || nextAdmsCmdId());
+  const fullLine = formatAdmsCommandLine(cmdId, opts.body);
+  const row = await prisma.admsDeviceCommand.create({
+    data: {
+      sn,
+      cmdId,
+      fullLine,
+      status: "PENDING",
+      batchId: opts.batchId || null,
+      jobId: opts.jobId || null,
+      purpose: opts.purpose || null,
+      deviceId: opts.deviceId || null,
+    },
+  });
+  return row;
+}
+
+/**
+ * Enqueue several commands as one batch.
+ * @returns {{ batchId: string, commands: object[] }}
+ */
+export async function enqueueAdmsBatch({
+  sn,
+  bodies = [],
+  jobId = null,
+  deviceId = null,
+  purposes = [],
+} = {}) {
+  const batchId = nextAdmsBatchId();
+  const commands = [];
+  for (let i = 0; i < bodies.length; i += 1) {
+    const row = await enqueueAdmsCommand({
+      sn,
+      body: bodies[i],
+      batchId,
+      jobId,
+      deviceId,
+      purpose: purposes[i] || null,
+    });
+    commands.push(row);
+  }
+  return { batchId, commands };
+}
+
+/**
+ * Device poll: oldest PENDING for SN → SENT, return wire line (or null).
+ */
+export async function dequeueNextAdmsCommand(sn) {
+  const serial = String(sn || "").trim();
+  if (!serial) return null;
+
+  const row = await prisma.admsDeviceCommand.findFirst({
+    where: { sn: serial, status: "PENDING" },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!row) return null;
+
+  const updated = await prisma.admsDeviceCommand.updateMany({
+    where: { id: row.id, status: "PENDING" },
+    data: { status: "SENT", sentAt: new Date() },
+  });
+  if (updated.count !== 1) {
+    // Lost race — try again once
+    return dequeueNextAdmsCommand(serial);
+  }
+  return { ...row, status: "SENT", sentAt: new Date() };
+}
+
+function settleWaiter(cmdId, result) {
+  const key = String(cmdId);
+  const w = waiters.get(key);
+  if (!w) return;
+  clearTimeout(w.timer);
+  waiters.delete(key);
+  if (result.ok) w.resolve(result);
+  else w.reject(Object.assign(new Error(result.error || "ADMS_CMD_FAILED"), result));
+}
+
+/**
+ * Device command result callback.
+ */
+export async function acknowledgeAdmsCommand({ cmdId, returnCode, sn = null } = {}) {
+  const id = String(cmdId ?? "").trim();
+  if (!id) {
+    return { ok: false, code: "MISSING_CMD_ID" };
+  }
+  const code = String(returnCode ?? "").trim();
+  const success = code === "" || code === "0" || code.toLowerCase() === "ok";
+
+  const existing = await prisma.admsDeviceCommand.findUnique({ where: { cmdId: id } });
+  if (!existing) {
+    settleWaiter(id, {
+      ok: false,
+      code: "UNKNOWN_CMD",
+      error: "Unknown CmdID",
+      returnCode: code || null,
+    });
+    return { ok: false, code: "UNKNOWN_CMD" };
+  }
+  if (sn && String(existing.sn) !== String(sn).trim()) {
+    return { ok: false, code: "SN_MISMATCH" };
+  }
+
+  await prisma.admsDeviceCommand.update({
+    where: { id: existing.id },
+    data: {
+      status: success ? "ACKED" : "FAILED",
+      returnCode: code || (success ? "0" : "ERR"),
+      errorMessage: success ? null : `Device return ${code || "ERR"}`,
+      completedAt: new Date(),
+    },
+  });
+
+  settleWaiter(id, {
+    ok: success,
+    cmdId: id,
+    batchId: existing.batchId,
+    returnCode: code || "0",
+    error: success ? null : `Device return ${code || "ERR"}`,
+  });
+
+  return { ok: success, cmdId: id, batchId: existing.batchId };
+}
+
+/**
+ * Wait until a single command is ACKED or FAILED / timeout.
+ */
+export function waitForAdmsCommand(cmdId, timeoutMs = 120_000) {
+  const id = String(cmdId);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      waiters.delete(id);
+      reject(
+        Object.assign(new Error("ADMS_CMD_TIMEOUT"), {
+          code: "ADMS_CMD_TIMEOUT",
+          cmdId: id,
+        })
+      );
+    }, Math.max(5_000, Number(timeoutMs) || 120_000));
+    waiters.set(id, { resolve, reject, timer });
+
+    // Already completed in DB (race: ACK before waiter registered)
+    prisma.admsDeviceCommand
+      .findUnique({ where: { cmdId: id } })
+      .then((row) => {
+        if (!row) return;
+        if (row.status === "ACKED") {
+          settleWaiter(id, {
+            ok: true,
+            cmdId: id,
+            batchId: row.batchId,
+            returnCode: row.returnCode || "0",
+          });
+        } else if (row.status === "FAILED" || row.status === "EXPIRED") {
+          settleWaiter(id, {
+            ok: false,
+            cmdId: id,
+            batchId: row.batchId,
+            returnCode: row.returnCode,
+            error: row.errorMessage || row.status,
+            code: row.status,
+          });
+        }
+      })
+      .catch(() => {});
+  });
+}
+
+/**
+ * Wait for every command in a batch to finish successfully.
+ */
+export async function waitForAdmsBatch(batchId, timeoutMs = 180_000) {
+  const rows = await prisma.admsDeviceCommand.findMany({
+    where: { batchId: String(batchId) },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!rows.length) {
+    return { ok: false, code: "EMPTY_BATCH", error: "No commands in batch" };
+  }
+  const perCmd = Math.max(
+    10_000,
+    Math.floor((Number(timeoutMs) || 180_000) / Math.max(1, rows.length))
+  );
+  try {
+    for (const row of rows) {
+      if (row.status === "ACKED") continue;
+      if (row.status === "FAILED" || row.status === "EXPIRED") {
+        return {
+          ok: false,
+          code: row.status,
+          error: row.errorMessage || row.status,
+          cmdId: row.cmdId,
+        };
+      }
+      await waitForAdmsCommand(row.cmdId, perCmd);
+    }
+    return { ok: true, batchId, count: rows.length };
+  } catch (error) {
+    return {
+      ok: false,
+      code: error.code || "ADMS_BATCH_FAILED",
+      error: error.message || String(error),
+      cmdId: error.cmdId || null,
+    };
+  }
+}
+
+export function admsOnlineWindowMs(env = process.env) {
+  const n = Number(env.ZK_ADMS_ONLINE_WINDOW_MS);
+  return Number.isFinite(n) && n > 0 ? n : 180_000;
+}
+
+export function admsCommandTimeoutMs(env = process.env) {
+  const n = Number(env.ZK_ADMS_CMD_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : 120_000;
+}
+
+/** @internal test helper */
+export function _clearAdmsWaitersForTests() {
+  for (const [, w] of waiters) clearTimeout(w.timer);
+  waiters.clear();
+}

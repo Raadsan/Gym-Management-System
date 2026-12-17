@@ -65,6 +65,14 @@ enum DeviceConnectionMode {
   ADMS
 }
 
+enum AdmsDeviceCommandStatus {
+  PENDING
+  SENT
+  ACKED
+  FAILED
+  EXPIRED
+}
+
 enum DeviceConnectionStatus {
   ONLINE
   OFFLINE
@@ -982,6 +990,36 @@ model BiometricLifecycleAudit {
   @@index([jobId])
   @@index([success, createdAt])
   @@map("biometric_lifecycle_audits")
+}
+
+// ==========================================
+// 21e. ADMS DEVICE COMMAND QUEUE (PUSH)
+// ==========================================
+
+model AdmsDeviceCommand {
+  id     String                  @id @default(cuid())
+  sn     String                  @db.VarChar(100)
+  cmdId  String                  @unique @db.VarChar(64)
+  /// Full wire line: C:<cmdId>:DATA ...
+  fullLine String                @db.Text
+  status AdmsDeviceCommandStatus @default(PENDING)
+
+  batchId      String? @db.VarChar(64)
+  jobId        String? @db.VarChar(191)
+  purpose      String? @db.VarChar(40)
+  deviceId     String?
+  returnCode   String? @db.VarChar(20)
+  errorMessage String? @db.Text
+
+  sentAt      DateTime?
+  completedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([sn, status, createdAt])
+  @@index([batchId, status])
+  @@index([jobId])
+  @@map("adms_device_commands")
 }
 
 // ==========================================
