@@ -678,6 +678,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
       jobId: job.id,
       allowUnbackedDelete,
       deleteEntireUser: Boolean(plan.deleteEntireUser),
+      disableUserOnDevice: Boolean(plan.disableUserOnDevice),
     }
   );
   if (!del.ok || !del.applied) {
@@ -706,7 +707,8 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
   // looked like "confirmed absent" even when the K40 still had the template.
   const admsAckDelete =
     String(device?.connectionMode || "").toUpperCase() === "ADMS" &&
-    String(del.message || "").startsWith("ADMS_DELETE");
+    (String(del.message || "").startsWith("ADMS_DELETE") ||
+      del.message === "ADMS_DELETE_FP_OK");
   if (admsAckDelete) {
     await markDeletedOnDevice(db, { backup, mapping }, env);
     await writeLifecycleAudit(db, {

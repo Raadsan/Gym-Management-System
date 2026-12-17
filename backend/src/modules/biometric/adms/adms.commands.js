@@ -117,20 +117,34 @@ export function buildEnrollFpCommand({
   return `ENROLL_FP PIN=${String(pin)}\tFID=${FID}\tRETRY=${r}\tOVERWRITE=${o}`;
 }
 
-export function buildUpdateUserCommand({ pin, name = "MEM" }) {
+export function buildUpdateUserCommand({ pin, name = "MEM", grp = 1 } = {}) {
   const safeName = String(name || "MEM")
     .replace(/[\t\r\n]/g, " ")
     .slice(0, 24);
+  const group = Number(grp) ? 1 : 0;
   // Common PUSH dialect: "DATA UPDATE USERINFO PIN=..\tName=.."
+  // Grp=0 disables the user on-device without deleting USERINFO / Name.
   return [
     `DATA UPDATE USERINFO PIN=${String(pin)}`,
     `Name=${safeName}`,
     "Pri=0",
     "Passwd=",
     "Card=",
-    "Grp=1",
+    `Grp=${group}`,
     "TZ=0000000100000000",
     "Verify=0",
+  ].join("\t");
+}
+
+/** Invalidate one fingerprint template (Valid=0) without removing USERINFO. */
+export function buildInvalidateFingerCommand({ pin, fingerIndex = 0 } = {}) {
+  const FID = Number(fingerIndex);
+  return [
+    `DATA UPDATE FINGERTMP PIN=${String(pin)}`,
+    `FID=${FID}`,
+    "Size=0",
+    "Valid=0",
+    "TMP=",
   ].join("\t");
 }
 
@@ -355,8 +369,18 @@ export function waitForAdmsCommand(cmdId, timeoutMs = 120_000) {
 
 /**
  * Wait for every command in a batch to finish successfully.
+ * @param {object} [opts]
+ * @param {string[]} [opts.tolerateReturnCodes] device Return codes treated as OK
+ * @param {string[]|null} [opts.requirePurposes] purposes that must be ACKED (not merely tolerated)
  */
-export async function waitForAdmsBatch(batchId, timeoutMs = 180_000) {
+export async function waitForAdmsBatch(batchId, timeoutMs = 180_000, opts = {}) {
+  const tolerate = new Set(
+    (opts.tolerateReturnCodes || []).map((c) => String(c))
+  );
+  const requirePurposes = Array.isArray(opts.requirePurposes)
+    ? opts.requirePurposes.map(String)
+    : null;
+
   const rows = await prisma.admsDeviceCommand.findMany({
     where: { batchId: String(batchId) },
     orderBy: { createdAt: "asc" },
@@ -368,19 +392,56 @@ export async function waitForAdmsBatch(batchId, timeoutMs = 180_000) {
     10_000,
     Math.floor((Number(timeoutMs) || 180_000) / Math.max(1, rows.length))
   );
+
+  const isToleratedFailure = (rowOrErr) => {
+    const code = String(rowOrErr?.returnCode ?? "").trim();
+    return code !== "" && tolerate.has(code);
+  };
+
   try {
     for (const row of rows) {
       if (row.status === "ACKED") continue;
       if (row.status === "FAILED" || row.status === "EXPIRED") {
+        if (isToleratedFailure(row)) continue;
         return {
           ok: false,
           code: row.status,
           error: row.errorMessage || row.status,
           cmdId: row.cmdId,
+          returnCode: row.returnCode,
         };
       }
-      await waitForAdmsCommand(row.cmdId, perCmd);
+      try {
+        await waitForAdmsCommand(row.cmdId, perCmd);
+      } catch (error) {
+        if (isToleratedFailure(error)) continue;
+        return {
+          ok: false,
+          code: error.code || "ADMS_BATCH_FAILED",
+          error: error.message || String(error),
+          cmdId: error.cmdId || row.cmdId,
+          returnCode: error.returnCode || null,
+        };
+      }
     }
+
+    if (requirePurposes?.length) {
+      const fresh = await prisma.admsDeviceCommand.findMany({
+        where: { batchId: String(batchId) },
+      });
+      for (const purpose of requirePurposes) {
+        const hit = fresh.find((r) => String(r.purpose || "") === purpose);
+        if (!hit || hit.status !== "ACKED") {
+          return {
+            ok: false,
+            code: "REQUIRED_PURPOSE_NOT_ACKED",
+            error: `Required purpose ${purpose} was not ACKED`,
+            purpose,
+          };
+        }
+      }
+    }
+
     return { ok: true, batchId, count: rows.length };
   } catch (error) {
     return {

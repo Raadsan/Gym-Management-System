@@ -96,15 +96,13 @@ export function planExpireDelete({ mapping, backup, device, isStaff = false }) {
     String(process.env.ZK_ADMS_EXPIRE_DELETE_WITHOUT_BACKUP || "true").toLowerCase() !==
       "false";
 
-  // ADMS: wipe every finger slot for the PIN (keep USERINFO). FID=0 alone
-  // left residual templates on some K40 units after a successful ACK.
+  // ADMS: never DELETE USERINFO — only fingerprints (+ disable Grp=0 on device).
+  // Renew restores the same backed-up finger and re-enables Grp=1.
   const admsAllFingerSlots = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
   const isAdms = String(device?.connectionMode || "").toUpperCase() === "ADMS";
 
   if (!isVerifiedBackup(backup)) {
     if (admsNoBackupOk) {
-      // Fingerprint templates only — keep USERINFO on device so renew can
-      // restore/re-enroll the same PIN without recreating the whole user.
       return {
         action: "DELETE",
         reason: "ADMS_DELETE_FP_WITHOUT_BACKUP",
@@ -112,6 +110,7 @@ export function planExpireDelete({ mapping, backup, device, isStaff = false }) {
         disableAuth: true,
         fingerIndexes: admsAllFingerSlots,
         deleteEntireUser: false,
+        disableUserOnDevice: isAdms,
         allowUnbackedDelete: true,
         preserveMapping: true,
         preserveBackupRef: true,
@@ -145,6 +144,9 @@ export function planExpireDelete({ mapping, backup, device, isStaff = false }) {
     fingerIndexes: isAdms
       ? [...new Set([...fromBackup.map(Number), ...admsAllFingerSlots])]
       : fromBackup,
+    deleteEntireUser: false,
+    disableUserOnDevice: isAdms,
+    allowUnbackedDelete: false,
     preserveMapping: true,
     preserveBackupRef: true,
     nextJobStatus: "SUCCEEDED",

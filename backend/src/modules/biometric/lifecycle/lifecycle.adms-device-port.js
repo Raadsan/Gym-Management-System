@@ -217,8 +217,8 @@ export function createAdmsLifecycleDevicePort({
 
       return guarded(args, fingerIndexes.length ? fingerIndexes : [0], async ({ sn }) => {
         const pin = String(args.deviceUserId);
-        // Wipe every common FID plus a PIN-level FINGERTMP delete so residual
-        // templates cannot remain after a single FID=0 ACK.
+        // Never delete USERINFO here unless explicitly requested.
+        // Default expire path: delete/invalidate fingerprints + Grp=0 (keep Name/PIN).
         const slots = [
           ...new Set(
             (fingerIndexes.length ? fingerIndexes : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).map(
@@ -226,18 +226,41 @@ export function createAdmsLifecycleDevicePort({
             )
           ),
         ];
-        const bodies = args.deleteEntireUser
-          ? [buildDeleteUserCommand({ pin })]
-          : [
-              buildDeleteAllFingersCommand({ pin }),
-              ...slots.map((fingerIndex) =>
-                buildDeleteFingerCommand({ pin, fingerIndex })
-              ),
-            ];
-        const purposes = args.deleteEntireUser
-          ? ["DELETE_USER"]
-          : ["DELETE_FP_ALL", ...slots.map(() => "DELETE_FP")];
-        const { batchId } = await enqueueAdmsBatch({
+        const disableUser =
+          args.disableUserOnDevice !== false && !args.deleteEntireUser;
+        const displayName =
+          String(
+            args.userName ||
+              args.mapping?.fullName ||
+              args.mapping?.memberCode ||
+              "MEM"
+          )
+            .replace(/[\r\n\t]/g, " ")
+            .trim() || "MEM";
+
+        let bodies;
+        let purposes;
+        if (args.deleteEntireUser) {
+          bodies = [buildDeleteUserCommand({ pin })];
+          purposes = ["DELETE_USER"];
+        } else {
+          // Keep USERINFO. Delete FP templates, then disable access (Grp=0).
+          // K40 often ACKs missing-FID deletes with -1/-10 — those are tolerated.
+          bodies = [
+            buildDeleteAllFingersCommand({ pin }),
+            ...slots.map((fingerIndex) =>
+              buildDeleteFingerCommand({ pin, fingerIndex })
+            ),
+          ];
+          purposes = ["DELETE_FP_ALL", ...slots.map(() => "DELETE_FP")];
+          if (disableUser) {
+            bodies.push(
+              buildUpdateUserCommand({ pin, name: displayName, grp: 0 })
+            );
+            purposes.push("DISABLE_USER");
+          }
+        }
+        const { batchId, commands } = await enqueueAdmsBatch({
           sn,
           bodies,
           jobId: args.jobId || null,
@@ -246,12 +269,20 @@ export function createAdmsLifecycleDevicePort({
         });
         const wait = await waitForAdmsBatch(
           batchId,
-          timeoutMs * Math.max(1, bodies.length)
+          timeoutMs * Math.max(1, bodies.length),
+          {
+            // Missing finger / empty slot on K40
+            tolerateReturnCodes: args.deleteEntireUser
+              ? []
+              : ["-1", "-10", "1"],
+            requirePurposes: disableUser ? ["DISABLE_USER"] : null,
+          }
         );
         if (!wait.ok) {
           return denyResult(wait.code || "HW_DELETE_FAILED", wait.error || "ADMS_DELETE_FAILED", {
             deviceOnline: true,
             batchId,
+            commands: commands?.map((c) => c.cmdId),
           });
         }
         clearFingersFromPresence(sn, pin, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -263,9 +294,10 @@ export function createAdmsLifecycleDevicePort({
           deletedIndexes: slots,
           presentIndexes: [],
           deviceUserId: pin,
-          message: args.deleteEntireUser ? "ADMS_DELETE_USER_OK" : "ADMS_DELETE_OK",
+          message: args.deleteEntireUser ? "ADMS_DELETE_USER_OK" : "ADMS_DELETE_FP_OK",
           verifiedAbsent: true,
           batchId,
+          userDisabled: disableUser,
         };
       });
     },
@@ -297,6 +329,7 @@ export function createAdmsLifecycleDevicePort({
               args.mapping?.fullName ||
               args.mapping?.memberCode ||
               "MEM",
+            grp: 1,
           })
         );
         purposes.push("RESTORE_USER");
