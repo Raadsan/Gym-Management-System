@@ -373,12 +373,27 @@ export function assertLifecycleHardwareTargetAllowed(
     if (!fingers.length) {
       throw deny("HW_ALLOWLIST_FINGER", "Lifecycle hardware blocked: finger index required", {});
     }
-    for (const f of fingers) {
-      if (!entry.fingerIndexes.includes(Number(f))) {
+    const allowedSet = new Set(entry.fingerIndexes.map(Number));
+    const primaryHit = fingers.some((f) => allowedSet.has(Number(f)));
+    const extras = fingers.filter((f) => !allowedSet.has(Number(f)));
+    if (!primaryHit) {
+      throw deny(
+        "HW_ALLOWLIST_FINGER",
+        "Lifecycle hardware blocked: finger index not allowlisted",
+        { expected: entry.fingerIndexes, got: fingers }
+      );
+    }
+    // ADMS expire may wipe every slot (0–9) on an allowlisted PIN. Extra FIDs
+    // beyond the enrolled allowlist entry are OK when they are normal finger slots.
+    if (extras.length) {
+      if (
+        !isAdms ||
+        extras.some((f) => !Number.isFinite(Number(f)) || Number(f) < 0 || Number(f) > 9)
+      ) {
         throw deny(
           "HW_ALLOWLIST_FINGER",
           "Lifecycle hardware blocked: finger index not allowlisted",
-          { expected: entry.fingerIndexes, got: f }
+          { expected: entry.fingerIndexes, got: extras }
         );
       }
     }
