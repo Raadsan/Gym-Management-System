@@ -91,7 +91,26 @@ export function planExpireDelete({ mapping, backup, device, isStaff = false }) {
       nextJobStatus: "SKIPPED_NOT_ELIGIBLE",
     };
   }
+  const admsNoBackupOk =
+    String(device?.connectionMode || "").toUpperCase() === "ADMS" &&
+    String(process.env.ZK_ADMS_EXPIRE_DELETE_WITHOUT_BACKUP || "true").toLowerCase() !==
+      "false";
+
   if (!isVerifiedBackup(backup)) {
+    if (admsNoBackupOk) {
+      return {
+        action: "DELETE",
+        reason: "ADMS_DELETE_WITHOUT_BACKUP",
+        mayDelete: true,
+        disableAuth: true,
+        fingerIndexes: [0],
+        deleteEntireUser: true,
+        allowUnbackedDelete: true,
+        preserveMapping: true,
+        preserveBackupRef: true,
+        nextJobStatus: "SUCCEEDED",
+      };
+    }
     return {
       action: "SKIP_NO_BACKUP",
       reason: "NO_VERIFIED_BACKUP",

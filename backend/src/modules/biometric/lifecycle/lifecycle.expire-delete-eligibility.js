@@ -126,20 +126,35 @@ export function evaluateExpireDeleteMappingEligibility({
     return { eligible: false, reason: EXPIRE_DELETE_BLOCK.DEVICE_INACTIVE };
   }
 
-  if (cryptoKeyAvailable === false) {
+  // ADMS enroll often has no COM template backup — still allow hardware delete
+  // so expired members do not keep working fingerprints on the device.
+  const admsNoBackupOk =
+    String(dev?.connectionMode || "").toUpperCase() === "ADMS" &&
+    String(env.ZK_ADMS_EXPIRE_DELETE_WITHOUT_BACKUP || "true").toLowerCase() !==
+      "false" &&
+    String(env.ZK_ADMS_EXPIRE_DELETE_WITHOUT_BACKUP || "true").toLowerCase() !==
+      "0";
+
+  if (cryptoKeyAvailable === false && !admsNoBackupOk) {
     return { eligible: false, reason: EXPIRE_DELETE_BLOCK.CRYPTO_KEY_UNAVAILABLE };
   }
 
   if (!backup) {
+    if (admsNoBackupOk) {
+      return { eligible: true, reason: null, admsDeleteWithoutBackup: true };
+    }
     return { eligible: false, reason: EXPIRE_DELETE_BLOCK.NO_BACKUP };
   }
   if (!isVerifiedBackup(backup)) {
+    if (admsNoBackupOk) {
+      return { eligible: true, reason: null, admsDeleteWithoutBackup: true };
+    }
     return { eligible: false, reason: EXPIRE_DELETE_BLOCK.BACKUP_INVALID };
   }
-  if (backupDecryptOk === false) {
+  if (backupDecryptOk === false && !admsNoBackupOk) {
     return { eligible: false, reason: EXPIRE_DELETE_BLOCK.BACKUP_DECRYPT_FAILED };
   }
-  if (!backupIdentityMatches({ backup, device: dev, mapping })) {
+  if (!backupIdentityMatches({ backup, device: dev, mapping }) && !admsNoBackupOk) {
     return { eligible: false, reason: EXPIRE_DELETE_BLOCK.BACKUP_IDENTITY_MISMATCH };
   }
 

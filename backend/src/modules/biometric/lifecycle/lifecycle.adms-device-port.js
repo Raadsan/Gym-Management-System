@@ -7,6 +7,7 @@ import {
   admsCommandTimeoutMs,
   admsOnlineWindowMs,
   buildDeleteFingerCommand,
+  buildDeleteUserCommand,
   buildUpdateFingerCommand,
   buildUpdateUserCommand,
   enqueueAdmsBatch,
@@ -199,45 +200,57 @@ export function createAdmsLifecycleDevicePort({
         );
       }
       const fingerIndexes = (args.fingerIndexes || []).map(Number);
-      try {
-        assertVerifiedBackupForHardware(args.backup);
-        if (!isVerifiedBackup(args.backup)) {
-          throw Object.assign(new Error("Backup not verified"), {
-            code: "HW_UNVERIFIED_BACKUP",
-          });
+      const allowUnbacked = Boolean(args.allowUnbackedDelete);
+      if (!allowUnbacked) {
+        try {
+          assertVerifiedBackupForHardware(args.backup);
+          if (!isVerifiedBackup(args.backup)) {
+            throw Object.assign(new Error("Backup not verified"), {
+              code: "HW_UNVERIFIED_BACKUP",
+            });
+          }
+        } catch (error) {
+          return denyResult(error.code || "HW_UNVERIFIED_BACKUP", error.message);
         }
-      } catch (error) {
-        return denyResult(error.code || "HW_UNVERIFIED_BACKUP", error.message);
       }
 
-      return guarded(args, fingerIndexes, async ({ sn }) => {
+      return guarded(args, fingerIndexes.length ? fingerIndexes : [0], async ({ sn }) => {
         const pin = String(args.deviceUserId);
-        const bodies = fingerIndexes.map((fingerIndex) =>
-          buildDeleteFingerCommand({ pin, fingerIndex })
-        );
+        const bodies = args.deleteEntireUser
+          ? [buildDeleteUserCommand({ pin })]
+          : fingerIndexes.map((fingerIndex) =>
+              buildDeleteFingerCommand({ pin, fingerIndex })
+            );
+        const purposes = args.deleteEntireUser
+          ? ["DELETE_USER"]
+          : fingerIndexes.map(() => "DELETE_FP");
         const { batchId } = await enqueueAdmsBatch({
           sn,
           bodies,
           jobId: args.jobId || null,
           deviceId: args.device?.id || null,
-          purposes: fingerIndexes.map(() => "DELETE_FP"),
+          purposes,
         });
-        const wait = await waitForAdmsBatch(batchId, timeoutMs * Math.max(1, fingerIndexes.length));
+        const wait = await waitForAdmsBatch(
+          batchId,
+          timeoutMs * Math.max(1, bodies.length)
+        );
         if (!wait.ok) {
           return denyResult(wait.code || "HW_DELETE_FAILED", wait.error || "ADMS_DELETE_FAILED", {
             deviceOnline: true,
             batchId,
           });
         }
-        clearFingersFromPresence(sn, pin, fingerIndexes);
+        clearFingersFromPresence(sn, pin, fingerIndexes.length ? fingerIndexes : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        setPresence(sn, pin, []);
         return {
           ok: true,
           dryRun: false,
           applied: true,
-          deletedIndexes: fingerIndexes,
+          deletedIndexes: fingerIndexes.length ? fingerIndexes : [0],
           presentIndexes: [],
           deviceUserId: pin,
-          message: "ADMS_DELETE_OK",
+          message: args.deleteEntireUser ? "ADMS_DELETE_USER_OK" : "ADMS_DELETE_OK",
           verifiedAbsent: true,
           batchId,
         };

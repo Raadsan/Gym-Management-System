@@ -418,13 +418,37 @@ async function executeEnrollment(session, access) {
         );
       }
     } else if (result.mode === "ADMS") {
+      try {
+        const { ensureProductionAllowlistEntry } = await import(
+          "../lifecycle/lifecycle.hardware-allowlist.js"
+        );
+        ensureProductionAllowlistEntry(
+          {
+            deviceId: device.id,
+            ip: device.ipAddress || "0.0.0.0",
+            serial: device.serialNumber,
+            port: device.port || 4370,
+            memberId: member.id,
+            mappingId: saved.id,
+            memberCode: member.memberCode,
+            pin: saved.deviceUserId,
+            fingerIndexes: [0],
+          },
+          process.env
+        );
+      } catch (allowErr) {
+        console.warn(
+          "[enrollment] ADMS auto-allowlist failed:",
+          allowErr instanceof Error ? allowErr.message : allowErr
+        );
+      }
       console.info(
         "[enrollment]",
         JSON.stringify({
           event: "adms_enroll_completed",
           memberBiometricId: saved.id,
           deviceUserId: saved.deviceUserId,
-          note: "Verified COM backup skipped on ADMS enroll; run PC backup later for expire/restore safety",
+          note: "ADMS enroll: allowlist updated; expire can delete via ADMS without COM backup",
         })
       );
     }

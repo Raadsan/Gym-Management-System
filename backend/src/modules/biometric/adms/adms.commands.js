@@ -82,6 +82,11 @@ export function buildDeleteFingerCommand({ pin, fingerIndex }) {
   return `DATA DELETE FINGERTMP PIN=${String(pin)}\tFID=${FID}`;
 }
 
+/** Remove user (and templates) from device — used for ADMS expire without backup. */
+export function buildDeleteUserCommand({ pin }) {
+  return `DATA DELETE USERINFO PIN=${String(pin)}`;
+}
+
 /**
  * Remote fingerprint enroll on device (PUSH 12.6.1).
  * Wire: C:id:ENROLL_FP PIN=..\tFID=..\tRETRY=..\tOVERWRITE=..

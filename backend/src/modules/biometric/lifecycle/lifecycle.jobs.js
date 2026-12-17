@@ -247,10 +247,12 @@ async function markDeletedOnDevice(db, { backup, mapping }, env = process.env) {
   // Confirmed physical absence only. Sets durable restore hold so membership
   // sync cannot re-ENABLE until verified RENEW_RESTORE readback.
   // Preserves activeBackupId and encrypted backup row (status → DELETED_ON_DEVICE).
-  await db.memberBiometricTemplateBackup.update({
-    where: { id: backup.id },
-    data: { status: "DELETED_ON_DEVICE", deletedAt: new Date() },
-  });
+  if (backup?.id) {
+    await db.memberBiometricTemplateBackup.update({
+      where: { id: backup.id },
+      data: { status: "DELETED_ON_DEVICE", deletedAt: new Date() },
+    });
+  }
   await db.memberBiometric.update({
     where: { id: mapping.id },
     data: {
@@ -374,7 +376,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
       memberBiometricId: mapping.id,
       deviceId: mapping.deviceId,
       deviceUserId: mapping.deviceUserId,
-      backupId: backup.id,
+      backupId: backup?.id,
       operation: "DEVICE_DELETE",
       success: true,
       applied: false,
@@ -438,43 +440,46 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
   }
 
   // Phase 8M: decrypt + integrity verify BEFORE any destructive delete.
-  // On failure: do not delete, keep DISABLED, preserve backup + mapping.
-  try {
-    decryptAndVerifyBackupFingers(backup, loadLifecycleEncryptionKey(env));
-  } catch (error) {
-    await disableAuth(db, mapping, {
-      jobId: job.id,
-      backupId: backup.id,
-      detail: "BACKUP_DECRYPT_FAILED_BEFORE_DELETE",
-    });
-    await writeLifecycleAudit(db, {
-      jobId: job.id,
-      memberBiometricId: mapping.id,
-      deviceId: mapping.deviceId,
-      deviceUserId: mapping.deviceUserId,
-      backupId: backup.id,
-      operation: "BACKUP_VERIFY",
-      success: false,
-      applied: false,
-      dryRun: false,
-      detail: "BACKUP_DECRYPT_FAILED_BEFORE_DELETE",
-      errorMessage: error instanceof Error ? error.message : String(error),
-    });
-    return finishJob(db, job.id, {
-      status: "FAILED",
-      attempts: (job.attempts || 0) + 1,
-      lastError: "BACKUP_DECRYPT_FAILED_BEFORE_DELETE",
-      resultJson: {
-        mode: "apply",
-        dryRun: false,
+  // ADMS enroll-without-backup: skip decrypt; delete user/templates on device only.
+  const allowUnbackedDelete = Boolean(plan.allowUnbackedDelete);
+  if (!allowUnbackedDelete) {
+    try {
+      decryptAndVerifyBackupFingers(backup, loadLifecycleEncryptionKey(env));
+    } catch (error) {
+      await disableAuth(db, mapping, {
+        jobId: job.id,
+        backupId: backup?.id,
+        detail: "BACKUP_DECRYPT_FAILED_BEFORE_DELETE",
+      });
+      await writeLifecycleAudit(db, {
+        jobId: job.id,
+        memberBiometricId: mapping.id,
+        deviceId: mapping.deviceId,
+        deviceUserId: mapping.deviceUserId,
+        backupId: backup?.id,
+        operation: "BACKUP_VERIFY",
+        success: false,
         applied: false,
-        deleted: false,
-        authDisabled: true,
-        mappingPreserved: true,
-        backupPreserved: true,
-        reason: "BACKUP_DECRYPT_FAILED_BEFORE_DELETE",
-      },
-    });
+        dryRun: false,
+        detail: "BACKUP_DECRYPT_FAILED_BEFORE_DELETE",
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+      return finishJob(db, job.id, {
+        status: "FAILED",
+        attempts: (job.attempts || 0) + 1,
+        lastError: "BACKUP_DECRYPT_FAILED_BEFORE_DELETE",
+        resultJson: {
+          mode: "apply",
+          dryRun: false,
+          applied: false,
+          deleted: false,
+          authDisabled: true,
+          mappingPreserved: true,
+          backupPreserved: true,
+          reason: "BACKUP_DECRYPT_FAILED_BEFORE_DELETE",
+        },
+      });
+    }
   }
 
   // APPLY path — probe/reconcile before destructive delete (crash recovery).
@@ -562,12 +567,16 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
   }
 
   const del = await devicePort.deleteFingers(
-    hardwarePortArgs({
-      mapping,
-      device,
-      backup,
-      fingerIndexes: recon.stillPresent || plan.fingerIndexes,
-    })
+    {
+      ...hardwarePortArgs({
+        mapping,
+        device,
+        backup,
+        fingerIndexes: recon.stillPresent || plan.fingerIndexes,
+      }),
+      allowUnbackedDelete,
+      deleteEntireUser: Boolean(plan.deleteEntireUser),
+    }
   );
   if (!del.ok || !del.applied) {
     await writeLifecycleAudit(db, {
