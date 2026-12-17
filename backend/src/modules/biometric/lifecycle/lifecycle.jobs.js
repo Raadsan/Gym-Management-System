@@ -78,10 +78,17 @@ function expectedFingersFromBackup(backup) {
 
 /** Identity + backup context for allowlisted COM device port. */
 function hardwarePortArgs({ mapping, device, backup, fingerIndexes, fingers }) {
+  const displayName =
+    String(mapping?.fullName || mapping?.member?.fullName || "")
+      .replace(/[\r\n\t]/g, " ")
+      .trim() ||
+    mapping?.memberCode ||
+    null;
   return {
     deviceUserId: mapping?.deviceUserId,
     fingerIndexes,
     fingers,
+    userName: displayName,
     connectionMode: device?.connectionMode || "TCP",
     device: device
       ? {
@@ -99,6 +106,7 @@ function hardwarePortArgs({ mapping, device, backup, fingerIndexes, fingers }) {
           memberId: mapping.memberId,
           deviceUserId: mapping.deviceUserId,
           memberCode: mapping.memberCode || null,
+          fullName: displayName,
           deviceTemplateState: mapping.deviceTemplateState || null,
         }
       : null,
@@ -128,13 +136,18 @@ async function loadJobContext(db, job) {
       orderBy: { createdAt: "desc" },
     }),
   ]);
-  // Attach memberCode for hardware allowlist when Member model is available.
-  if (mapping && mapping.memberCode == null && db?.member?.findUnique) {
+  // Attach memberCode + fullName for allowlist and device Name display.
+  if (
+    mapping &&
+    db?.member?.findUnique &&
+    (mapping.memberCode == null || mapping.fullName == null)
+  ) {
     const member = await db.member.findUnique({
       where: { id: mapping.memberId },
-      select: { memberCode: true },
+      select: { memberCode: true, fullName: true },
     });
     if (member?.memberCode) mapping.memberCode = member.memberCode;
+    if (member?.fullName) mapping.fullName = member.fullName;
   }
   return { mapping, backup, device, memberships };
 }

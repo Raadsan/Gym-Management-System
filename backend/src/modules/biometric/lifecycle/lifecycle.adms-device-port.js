@@ -279,7 +279,11 @@ export function createAdmsLifecycleDevicePort({
         bodies.push(
           buildUpdateUserCommand({
             pin,
-            name: args.userName || args.mapping?.memberCode || "MEM",
+            name:
+              args.userName ||
+              args.mapping?.fullName ||
+              args.mapping?.memberCode ||
+              "MEM",
           })
         );
         purposes.push("RESTORE_USER");

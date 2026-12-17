@@ -414,7 +414,11 @@ export function createComLifecycleDevicePort({
             {
               action: "restore-templates",
               userId: String(args.deviceUserId),
-              name: args.userName || "MEM",
+              name:
+                args.userName ||
+                args.mapping?.fullName ||
+                args.mapping?.memberCode ||
+                "MEM",
               fingers: fingers.map((f) => ({
                 fingerIndex: Number(f.fingerIndex),
                 flag: f.flag ?? 1,
