@@ -154,12 +154,13 @@ async function loadEligibleMember(memberId, deviceId, access) {
     throw httpError(denialMessage[decision.denialReason] || "This member cannot enroll a fingerprint", 400);
   }
 
+  // COM enroll needs LAN IP; connectionMode may be ADMS (cloud lifecycle) or TCP.
   const devices = await prisma.biometricDevice.findMany({
     where: {
       branchId: member.branchId,
       status: "ACTIVE",
-      connectionMode: "TCP",
       ipAddress: { not: null },
+      connectionMode: { in: ["TCP", "ADMS"] },
       ...(deviceId ? { id: deviceId } : {}),
     },
   });

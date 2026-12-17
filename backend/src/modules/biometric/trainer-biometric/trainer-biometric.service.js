@@ -107,7 +107,7 @@ export async function getTrainerEnrollmentStatus(trainerId, access) {
 export async function listAvailableDevices(query, access) {
   const where = {
     status: "ACTIVE",
-    connectionMode: "TCP",
+    connectionMode: { in: ["TCP", "ADMS"] },
     ipAddress: { not: null },
   };
   if (query.branchId) {
@@ -212,11 +212,11 @@ async function resolveDeviceForTrainer(trainer, preferredDeviceId, access) {
     if (device.status !== "ACTIVE") {
       throw httpError("Inactive devices cannot be used for enrollment", 400);
     }
-    if (device.connectionMode !== "TCP" || !device.ipAddress || !device.port) {
-      throw httpError(
-        "Only TCP devices with an IP address can enroll fingerprints",
-        400
-      );
+    if (!device.ipAddress || !device.port) {
+      throw httpError("Fingerprint enrollment needs a device LAN IP (COM)", 400);
+    }
+    if (device.connectionMode !== "TCP" && device.connectionMode !== "ADMS") {
+      throw httpError("Unsupported device connection mode for enrollment", 400);
     }
     return device;
   }
