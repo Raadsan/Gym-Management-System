@@ -280,11 +280,22 @@ export async function acknowledgeAdmsCommand({ cmdId, returnCode, sn = null } = 
 
 /**
  * Wait until a single command is ACKED or FAILED / timeout.
+ * Settles via in-process /iclock/devicecmd callback when available, and also
+ * polls DB so ACK from another process (e.g. VPS) still completes the wait.
  */
 export function waitForAdmsCommand(cmdId, timeoutMs = 120_000) {
   const id = String(cmdId);
   return new Promise((resolve, reject) => {
+    let pollTimer = null;
+    const clearPoll = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
     const timer = setTimeout(() => {
+      clearPoll();
       waiters.delete(id);
       reject(
         Object.assign(new Error("ADMS_CMD_TIMEOUT"), {
@@ -293,32 +304,47 @@ export function waitForAdmsCommand(cmdId, timeoutMs = 120_000) {
         })
       );
     }, Math.max(5_000, Number(timeoutMs) || 120_000));
-    waiters.set(id, { resolve, reject, timer });
 
-    // Already completed in DB (race: ACK before waiter registered)
-    prisma.admsDeviceCommand
-      .findUnique({ where: { cmdId: id } })
-      .then((row) => {
-        if (!row) return;
-        if (row.status === "ACKED") {
-          settleWaiter(id, {
-            ok: true,
-            cmdId: id,
-            batchId: row.batchId,
-            returnCode: row.returnCode || "0",
-          });
-        } else if (row.status === "FAILED" || row.status === "EXPIRED") {
-          settleWaiter(id, {
-            ok: false,
-            cmdId: id,
-            batchId: row.batchId,
-            returnCode: row.returnCode,
-            error: row.errorMessage || row.status,
-            code: row.status,
-          });
-        }
-      })
-      .catch(() => {});
+    waiters.set(id, {
+      resolve: (result) => {
+        clearPoll();
+        resolve(result);
+      },
+      reject: (err) => {
+        clearPoll();
+        reject(err);
+      },
+      timer,
+    });
+
+    const checkDb = () =>
+      prisma.admsDeviceCommand
+        .findUnique({ where: { cmdId: id } })
+        .then((row) => {
+          if (!row || !waiters.has(id)) return;
+          if (row.status === "ACKED") {
+            settleWaiter(id, {
+              ok: true,
+              cmdId: id,
+              batchId: row.batchId,
+              returnCode: row.returnCode || "0",
+            });
+          } else if (row.status === "FAILED" || row.status === "EXPIRED") {
+            settleWaiter(id, {
+              ok: false,
+              cmdId: id,
+              batchId: row.batchId,
+              returnCode: row.returnCode,
+              error: row.errorMessage || row.status,
+              code: row.status,
+            });
+          }
+        })
+        .catch(() => {});
+
+    void checkDb();
+    pollTimer = setInterval(() => void checkDb(), 1500);
+    if (typeof pollTimer.unref === "function") pollTimer.unref();
   });
 }
 

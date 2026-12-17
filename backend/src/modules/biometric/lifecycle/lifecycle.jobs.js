@@ -76,14 +76,21 @@ function expectedFingersFromBackup(backup) {
   }));
 }
 
+/** Prefer real person name on device; memberCode only as last resort. */
+function resolveDeviceDisplayName(mapping) {
+  const fromFull = String(mapping?.fullName || mapping?.member?.fullName || "")
+    .replace(/[\r\n\t]/g, " ")
+    .trim();
+  if (fromFull) return fromFull;
+  const code = String(mapping?.memberCode || mapping?.member?.memberCode || "")
+    .replace(/[\r\n\t]/g, " ")
+    .trim();
+  return code || null;
+}
+
 /** Identity + backup context for allowlisted COM device port. */
 function hardwarePortArgs({ mapping, device, backup, fingerIndexes, fingers }) {
-  const displayName =
-    String(mapping?.fullName || mapping?.member?.fullName || "")
-      .replace(/[\r\n\t]/g, " ")
-      .trim() ||
-    mapping?.memberCode ||
-    null;
+  const displayName = resolveDeviceDisplayName(mapping);
   return {
     deviceUserId: mapping?.deviceUserId,
     fingerIndexes,
@@ -136,18 +143,18 @@ async function loadJobContext(db, job) {
       orderBy: { createdAt: "desc" },
     }),
   ]);
-  // Attach memberCode + fullName for allowlist and device Name display.
-  if (
-    mapping &&
-    db?.member?.findUnique &&
-    (mapping.memberCode == null || mapping.fullName == null)
-  ) {
+  // Always refresh memberCode + fullName for allowlist and device Name display.
+  // Do not trust empty mapping.fullName — that previously wrote Name=MEM-xxxxx on restore.
+  if (mapping && db?.member?.findUnique) {
     const member = await db.member.findUnique({
       where: { id: mapping.memberId },
       select: { memberCode: true, fullName: true },
     });
     if (member?.memberCode) mapping.memberCode = member.memberCode;
-    if (member?.fullName) mapping.fullName = member.fullName;
+    const display = String(member?.fullName || "")
+      .replace(/[\r\n\t]/g, " ")
+      .trim();
+    if (display) mapping.fullName = display;
   }
   return { mapping, backup, device, memberships };
 }
@@ -509,7 +516,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
     memberBiometricId: mapping.id,
     deviceId: mapping.deviceId,
     deviceUserId: mapping.deviceUserId,
-    backupId: backup.id,
+    backupId: backup?.id ?? null,
     operation: "PROBE",
     success: Boolean(probe.ok),
     applied: false,
@@ -525,7 +532,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
   if (probe.deviceOnline === false || probe.ok === false) {
     await disableAuth(db, mapping, {
       jobId: job.id,
-      backupId: backup.id,
+      backupId: backup?.id ?? null,
       detail: "DEVICE_OFFLINE_BEFORE_DELETE",
     });
     return scheduleRetry(db, job, probe.error || "DEVICE_OFFLINE", "PENDING_DEVICE_OFFLINE");
@@ -540,7 +547,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
   if (recon.action === "UNCERTAIN") {
     await disableAuth(db, mapping, {
       jobId: job.id,
-      backupId: backup.id,
+      backupId: backup?.id ?? null,
       detail: recon.reason || "PROBE_UNCERTAIN",
     });
     return scheduleRetry(db, job, recon.reason || "PROBE_UNCERTAIN");
@@ -550,7 +557,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
     await markDeletedOnDevice(db, { backup, mapping }, env);
     await disableAuth(db, mapping, {
       jobId: job.id,
-      backupId: backup.id,
+      backupId: backup?.id ?? null,
       detail: "RECONCILE_ALREADY_DELETED",
     });
     await writeLifecycleAudit(db, {
@@ -558,7 +565,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
       memberBiometricId: mapping.id,
       deviceId: mapping.deviceId,
       deviceUserId: mapping.deviceUserId,
-      backupId: backup.id,
+      backupId: backup?.id ?? null,
       operation: "DEVICE_DELETE",
       success: true,
       applied: false,
@@ -587,6 +594,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
         backup,
         fingerIndexes: recon.stillPresent || plan.fingerIndexes,
       }),
+      jobId: job.id,
       allowUnbackedDelete,
       deleteEntireUser: Boolean(plan.deleteEntireUser),
     }
@@ -597,7 +605,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
       memberBiometricId: mapping.id,
       deviceId: mapping.deviceId,
       deviceUserId: mapping.deviceUserId,
-      backupId: backup.id,
+      backupId: backup?.id ?? null,
       operation: "DEVICE_DELETE",
       success: false,
       applied: false,
@@ -606,7 +614,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
     });
     await disableAuth(db, mapping, {
       jobId: job.id,
-      backupId: backup.id,
+      backupId: backup?.id ?? null,
       detail: "DELETE_FAILED",
     });
     return scheduleRetry(db, job, del.error || del.message || "DELETE_FAILED");
@@ -628,7 +636,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
     memberBiometricId: mapping.id,
     deviceId: mapping.deviceId,
     deviceUserId: mapping.deviceUserId,
-    backupId: backup.id,
+    backupId: backup?.id ?? null,
     operation: "PROBE",
     success: post.ok === true,
     applied: false,
@@ -655,7 +663,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
           : "DELETE_NOT_CONFIRMED";
     await disableAuth(db, mapping, {
       jobId: job.id,
-      backupId: backup.id,
+      backupId: backup?.id ?? null,
       detail: reason,
     });
     const offline =
@@ -674,7 +682,7 @@ async function processExpireDelete(db, job, ctx, devicePort, env) {
     memberBiometricId: mapping.id,
     deviceId: mapping.deviceId,
     deviceUserId: mapping.deviceUserId,
-    backupId: backup.id,
+    backupId: backup?.id ?? null,
     operation: "DEVICE_DELETE",
     success: true,
     applied: true,

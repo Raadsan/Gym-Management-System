@@ -34,9 +34,10 @@ export function isLifecycleAutoScanEnabled(env = process.env) {
 }
 
 /**
- * Member IDs with ON_DEVICE (or PRESENT) enrolled mappings + active backup,
- * filtered to pilot scope when active. Membership EXPIRED/no-ACTIVE gates
- * are applied inside enqueueExpireDeleteJobs.
+ * Member IDs with ON_DEVICE enrolled mappings still physically present.
+ * Backup is NOT required here: ADMS enroll often has no COM/OPERLOG backup and
+ * enqueueExpireDeleteJobs allows ZK_ADMS_EXPIRE_DELETE_WITHOUT_BACKUP.
+ * Membership EXPIRED/no-ACTIVE gates are applied inside enqueueExpireDeleteJobs.
  *
  * @param {import("@prisma/client").PrismaClient} db
  */
@@ -49,7 +50,6 @@ export async function findExpireDeleteCandidateMemberIds(
   const rows = await db.memberBiometric.findMany({
     where: {
       enrollmentStatus: "ENROLLED",
-      activeBackupId: { not: null },
       deviceTemplateState: "ON_DEVICE",
       status: "ACTIVE",
     },
