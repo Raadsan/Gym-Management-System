@@ -4,10 +4,10 @@ const root = __dirname;
 const backend = path.join(root, "backend");
 
 /**
- * One PM2 app named "gym" — starts API (:8008) + Web (:3008) via concurrently.
- * Usage (from repo root or backend):
- *   pm2 start ecosystem.config.cjs
- *   pm2 restart gym
+ * Always runs from backend/ (has package.json).
+ * From repo root:  pm2 start ecosystem.config.cjs
+ * From backend:    pm2 start ../ecosystem.config.cjs
+ * Or classic:      cd backend && pm2 start npm --name "gym" -- run start
  */
 module.exports = {
   apps: [
