@@ -3,6 +3,7 @@
  * Device must be online (recent /iclock poll) and connectionMode ADMS.
  */
 import fs from "node:fs";
+import { prisma } from "../../../lib/prisma.js";
 import {
   admsOnlineWindowMs,
   buildEnrollFpCommand,
@@ -133,6 +134,36 @@ export async function enrollFingerprintViaAdms({
     cancelPath
   );
 
+  // Pull OPERLOG FP into a verified backup so renew can restore without re-scan.
+  let backupId = null;
+  try {
+    const mapping = await prisma.memberBiometric.findFirst({
+      where: {
+        deviceId: device.id,
+        deviceUserId: pin,
+        enrollmentStatus: { not: "NOT_ENROLLED" },
+      },
+    });
+    if (mapping) {
+      const { ensureAdmsFpBackupForMapping } = await import(
+        "../adms/adms.ensure-fp-backup.js"
+      );
+      const pulled = await ensureAdmsFpBackupForMapping({
+        device,
+        mapping,
+        env,
+        timeoutMs: 90_000,
+        forceCheck: true,
+      });
+      backupId = pulled.backup?.id || null;
+    }
+  } catch (error) {
+    console.warn(
+      "[adms-enroll] FP backup pull failed:",
+      error instanceof Error ? error.message : error
+    );
+  }
+
   return {
     ok: true,
     deviceUserId: pin,
@@ -140,6 +171,7 @@ export async function enrollFingerprintViaAdms({
     templateLength: 1,
     batchId,
     mode: "ADMS",
+    backupId,
   };
 }
 

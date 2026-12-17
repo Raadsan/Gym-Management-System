@@ -354,7 +354,88 @@ export async function claimDueLifecycleJobs(db, {
 }
 
 async function processExpireDelete(db, job, ctx, devicePort, env) {
-  const { mapping, backup, device, memberships } = ctx;
+  let { mapping, backup, device, memberships } = ctx;
+
+  // ADMS: pull OPERLOG FP backup before delete so renew can restore the same finger.
+  if (
+    String(device?.connectionMode || "").toUpperCase() === "ADMS" &&
+    !isVerifiedBackup(backup)
+  ) {
+    try {
+      const { ensureAdmsFpBackupForMapping } = await import(
+        "../adms/adms.ensure-fp-backup.js"
+      );
+      const pulled = await ensureAdmsFpBackupForMapping({
+        device,
+        mapping,
+        env,
+        timeoutMs: Number(env.ZK_ADMS_BACKUP_PULL_TIMEOUT_MS) || 90_000,
+        forceCheck: true,
+      });
+      if (pulled.ok && pulled.backup) {
+        backup = pulled.backup;
+        ctx.backup = backup;
+        if (db?.biometricLifecycleJob?.update && job?.id) {
+          await db.biometricLifecycleJob.update({
+            where: { id: job.id },
+            data: { backupId: backup.id },
+          });
+          job.backupId = backup.id;
+        }
+        await writeLifecycleAudit(db, {
+          jobId: job.id,
+          memberBiometricId: mapping?.id,
+          deviceId: mapping?.deviceId || job.deviceId,
+          deviceUserId: mapping?.deviceUserId || "unknown",
+          backupId: backup.id,
+          operation: "BACKUP_VERIFY",
+          success: true,
+          applied: false,
+          dryRun: true,
+          detail: JSON.stringify({
+            source: "ADMS_CHECK_BEFORE_EXPIRE",
+            code: pulled.code,
+          }),
+        });
+      } else {
+        await writeLifecycleAudit(db, {
+          jobId: job.id,
+          memberBiometricId: mapping?.id,
+          deviceId: mapping?.deviceId || job.deviceId,
+          deviceUserId: mapping?.deviceUserId || "unknown",
+          backupId: null,
+          operation: "BACKUP_VERIFY",
+          success: false,
+          applied: false,
+          dryRun: true,
+          detail: "ADMS_BACKUP_PULL_BEFORE_EXPIRE_FAILED",
+          errorMessage: pulled.error || pulled.code || "BACKUP_PULL_FAILED",
+        });
+        // Prefer retry over deleting the only copy of the template.
+        await disableAuth(db, mapping, {
+          jobId: job.id,
+          backupId: null,
+          detail: "WAITING_ADMS_FP_BACKUP_BEFORE_DELETE",
+        });
+        return scheduleRetry(
+          db,
+          job,
+          pulled.error || pulled.code || "ADMS_BACKUP_PULL_BEFORE_EXPIRE_FAILED"
+        );
+      }
+    } catch (error) {
+      await disableAuth(db, mapping, {
+        jobId: job.id,
+        backupId: null,
+        detail: "ADMS_BACKUP_PULL_ERROR",
+      });
+      return scheduleRetry(
+        db,
+        job,
+        error instanceof Error ? error.message : "ADMS_BACKUP_PULL_ERROR"
+      );
+    }
+  }
 
   const plan = planExpireDelete({ mapping, backup, device });
 
